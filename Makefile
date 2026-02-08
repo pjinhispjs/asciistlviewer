@@ -20,10 +20,16 @@ test: all
 	@echo "--- Running test with Utah_teapot_(solid).stl (Binary) (Verbose) ---"
 	./$(TARGET) -v "Utah_teapot_(solid).stl" || true
 	@echo ""
+	@echo "--- Running test with 3DBenchy.stl (Binary) (Verbose) ---"
+	./$(TARGET) -v 3DBenchy.stl || true
+	@echo ""
 	@echo "--- Running test with Sphericon.stl (ASCII) (Color) ---"
 	./$(TARGET) -c Sphericon.stl || true
 	@echo ""
 	@echo "--- Running test with Utah_teapot_(solid).stl (Binary) (Color) ---"
 	./$(TARGET) -c "Utah_teapot_(solid).stl" || true
+	@echo ""
+	@echo "--- Running test with 3DBenchy.stl (Binary) (Color) ---"
+	./$(TARGET) -c 3DBenchy.stl || true
 	@echo ""
 	@echo "Tests complete. Check output above."

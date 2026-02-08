@@ -539,20 +539,10 @@ void renderMeshToTerminal(const STLMesh &mesh) {
 }
 
 // Reads a binary STL file.
-bool readBinary(std::ifstream &file, STLMesh &mesh) {
-	char header[80];
-	file.read(header, 80);
-	if (!file)
-		return false;
+bool readBinary(std::ifstream &file, STLMesh &mesh, uint32_t num_triangles_expected) {
+	mesh.triangles.reserve(num_triangles_expected);
 
-	uint32_t num_triangles;
-	file.read(reinterpret_cast<char *>(&num_triangles), sizeof(num_triangles));
-	if (!file)
-		return false;
-
-	mesh.triangles.reserve(num_triangles);
-
-	for (uint32_t i = 0; i < num_triangles; ++i) {
+	for (uint32_t i = 0; i < num_triangles_expected; ++i) {
 		Triangle tri;
 		file.read(reinterpret_cast<char *>(&tri.normal), sizeof(Vec3f));
 		file.read(reinterpret_cast<char *>(&tri.v1), sizeof(Vec3f));
@@ -608,20 +598,60 @@ bool loadStlFile(const std::string &filename, STLMesh &mesh) {
 		return false;
 	}
 
+	// --- Attempt binary detection ---
+	// Read header (80 bytes)
+	char header[80];
+	file.read(header, 80);
+	if (!file) {
+		if (g_verbose)
+			std::cerr << "Error: Could not read 80-byte header for detection." << std::endl;
+		return false;
+	}
+
+	// Read number of triangles (4 bytes)
+	uint32_t num_triangles_binary;
+	file.read(reinterpret_cast<char *>(&num_triangles_binary),
+						sizeof(num_triangles_binary));
+	if (!file) {
+		if (g_verbose)
+			std::cerr << "Error: Could not read number of triangles for detection."
+								<< std::endl;
+		return false;
+	}
+
+	// Get actual file size
+	file.seekg(0, std::ios::end);
+	std::streampos file_size_pos = file.tellg();
+	file.seekg(0, std::ios::beg); // Reset file pointer
+
+	// Calculate expected binary size
+	// 80 bytes (header) + 4 bytes (num_triangles) + num_triangles * 50 bytes (per
+	// triangle)
+	uint64_t expected_binary_size = 80ULL + 4ULL + (uint64_t)num_triangles_binary * 50ULL;
+
+	if (static_cast<uint64_t>(file_size_pos) == expected_binary_size) {
+		if (g_verbose)
+			std::cout << "Detected Binary STL file by size match." << std::endl;
+		file.seekg(84, std::ios::beg); // Position after header and triangle count
+		return readBinary(file, mesh, num_triangles_binary);
+	}
+
+	// --- Fallback to ASCII detection if not binary ---
+	file.seekg(0, std::ios::beg); // Rewind to check for "solid" keyword
 	char solid_check[6] = {0};
 	file.read(solid_check, 5);
 	solid_check[5] = '\0';
-	file.seekg(0, std::ios::beg);
 
 	if (std::string(solid_check) == "solid") {
 		if (g_verbose)
-			std::cout << "Detected ASCII STL file." << std::endl;
+			std::cout << "Detected ASCII STL file by 'solid' keyword." << std::endl;
+		file.seekg(0, std::ios::beg); // Rewind to start of file for ASCII parsing
 		return readAscii(file, mesh);
-	} else {
-		if (g_verbose)
-			std::cout << "Detected Binary STL file." << std::endl;
-		return readBinary(file, mesh);
 	}
+
+	std::cerr << "Error: Unknown or unsupported STL file format for '" << filename << "'"
+						<< std::endl;
+	return false;
 }
 
 int main(int argc, char *argv[]) {

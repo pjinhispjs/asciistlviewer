@@ -214,106 +214,107 @@ void normalizeMesh(STLMesh &mesh, const BoundingBox &bbox) {
 	}
 }
 
-// Placeholder for terminal rendering function
-// Helper function for Bresenham's line algorithm
-void drawLine(int x0, int y0, int x1, int y1, std::vector<std::string> &buffer,
-							int width, int height, char character = '*') {
-	bool steep = false;
-	if (std::abs(x0 - x1) < std::abs(y0 - y1)) {
-		std::swap(x0, y0);
-		std::swap(x1, y1);
-		steep = true;
-	}
-	if (x0 > x1) {
-		std::swap(x0, x1);
-		std::swap(y0, y1);
-	}
-
-	int dx = x1 - x0;
-	int dy = y1 - y0;
-	int error = std::abs(dy) * 2;
-	int y = y0;
-	int ystep = (y0 < y1) ? 1 : -1;
-
-	for (int x = x0; x <= x1; ++x) {
-		if (steep) {
-			if (y >= 0 && y < width && x >= 0 && x < height) { // y is now x, x is now y
-				buffer[x][y] = character;
-			}
-		} else {
-			if (x >= 0 && x < width && y >= 0 && y < height) {
-				buffer[y][x] = character;
-			}
-		}
-		error -= dx * 2;
-		if (error < 0) {
-			y += ystep;
-			error += dx * 2;
-		}
-	}
-}
-
-// Renders the mesh as a wireframe to the terminal.
+// Renders the mesh as a shaded object to the terminal using ASCII characters.
 void renderMeshToTerminal(const STLMesh &mesh) {
 	// Get terminal dimensions
 	winsize ws;
 	if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1) {
 		ws.ws_col = 80;
-		ws.ws_row = 24;
-		std::cerr << "Warning: Could not get terminal size. Defaulting to 80x24."
+		ws.ws_row = 40;
+		std::cerr << "Warning: Could not get terminal size. Defaulting to 80x40."
 							<< std::endl;
 	}
 
 	int term_width = ws.ws_col;
-	int term_height = ws.ws_row - 1; // Leave one line for prompt
+	int term_height = ws.ws_row - 2; // Leave one line for prompt
 
-	// Create character buffer
+	// Create character buffer and Z-buffer
 	std::vector<std::string> buffer(term_height, std::string(term_width, ' '));
+	std::vector<std::vector<float>> z_buffer(
+			term_height, std::vector<float>(term_width, std::numeric_limits<float>::max()));
 
 	// Define camera/view transformation
-	// Rotate 30 deg around X, 45 deg around Y for an isometric view
-	const float PI = std::acos(-1.0f); // Robust definition of PI
+	const float PI = std::acos(-1.0f);
 	Matrix4x4 view_matrix = makeRotationXMatrix(-30.0f * PI / 180.0f) *
 													makeRotationYMatrix(45.0f * PI / 180.0f);
 
-	// Projection (simple orthographic, mapping normalized [-1,1] to screen coords)
-	// -1 maps to 0, 1 maps to width/height.
-	auto project_to_screen = [&](const Vec3f &v) {
-		// Apply view transformation
-		Vec3f transformed_v = view_matrix * v;
-
-		// Map to screen coordinates
-		// transformed_v values are in [-1, 1] range after normalization
-		int screen_x = static_cast<int>((transformed_v.x + 1.0f) * (term_width / 2.0f));
-		int screen_y =
-				static_cast<int>((-transformed_v.y + 1.0f) *
-												 (term_height / 2.0f)); // -Y because screen Y goes down
-
-		return std::make_pair(screen_x, screen_y);
-	};
-
-	Vec3f camera_view_dir(
-			0, 0, 1); // In view-space, camera looks along -Z, so view direction is +Z
+	// Simple fixed light source
+	Vec3f light_dir(0.0f, 0.5f, -1.0f);
+	// Normalize light direction
+	float light_mag = std::sqrt(light_dir.dot(light_dir));
+	light_dir = light_dir * (1.0f / light_mag);
 
 	for (const auto &tri : mesh.triangles) {
-		// Transform the triangle's normal by the view matrix to get its direction in
-		// view-space
-		Vec3f transformed_normal = view_matrix * tri.normal;
+		// Transform vertices and normal to view-space
+		Vec3f v1_view = view_matrix * tri.v1;
+		Vec3f v2_view = view_matrix * tri.v2;
+		Vec3f v3_view = view_matrix * tri.v3;
+		Vec3f normal_view = view_matrix * tri.normal;
 
 		// --- BACK-FACE CULLING ---
-		// If the dot product of the transformed normal and the view direction is positive,
-		// the triangle is facing away from the camera, so we can skip drawing it.
-		if (transformed_normal.dot(camera_view_dir) > 0) {
+		if (normal_view.dot(v1_view) < 0) {
 			continue;
 		}
 
-		std::pair<int, int> p1 = project_to_screen(tri.v1);
-		std::pair<int, int> p2 = project_to_screen(tri.v2);
-		std::pair<int, int> p3 = project_to_screen(tri.v3);
+		// --- FLAT SHADING ---
+		float dp = normal_view.dot(light_dir);
+		char shading_char = ' ';
+		if (dp > 0.8)
+			shading_char = '@';
+		else if (dp > 0.6)
+			shading_char = '#';
+		else if (dp > 0.4)
+			shading_char = '%';
+		else if (dp > 0.2)
+			shading_char = '*';
+		else if (dp > 0.0)
+			shading_char = '+';
+		else if (dp > -0.2)
+			shading_char = ';';
+		else if (dp > -0.5)
+			shading_char = ':';
+		else if (dp > -0.8)
+			shading_char = ',';
+		else
+			shading_char = '.';
 
-		drawLine(p1.first, p1.second, p2.first, p2.second, buffer, term_width, term_height);
-		drawLine(p2.first, p2.second, p3.first, p3.second, buffer, term_width, term_height);
-		drawLine(p3.first, p3.second, p1.first, p1.second, buffer, term_width, term_height);
+		// Project to screen coordinates
+		auto to_screen = [&](const Vec3f &v) {
+			// Aspect ratio correction (characters are taller than they are wide)
+			float aspect_ratio = 0.5f;
+			return Vec3f((v.x * aspect_ratio + 1.0f) * (term_width / 2.0f),
+									 (-v.y + 1.0f) * (term_height / 2.0f), v.z);
+		};
+		Vec3f p1 = to_screen(v1_view);
+		Vec3f p2 = to_screen(v2_view);
+		Vec3f p3 = to_screen(v3_view);
+
+		// --- RASTERIZATION (using bounding box and barycentric coordinates) ---
+		int min_x = std::max(0, static_cast<int>(std::min({p1.x, p2.x, p3.x})));
+		int max_x = std::min(term_width - 1,
+												 static_cast<int>(std::ceil(std::max({p1.x, p2.x, p3.x}))));
+		int min_y = std::max(0, static_cast<int>(std::min({p1.y, p2.y, p3.y})));
+		int max_y = std::min(term_height - 1,
+												 static_cast<int>(std::ceil(std::max({p1.y, p2.y, p3.y}))));
+
+		float area = (p2.y - p3.y) * (p1.x - p3.x) + (p3.x - p2.x) * (p1.y - p3.y);
+
+		for (int y = min_y; y <= max_y; ++y) {
+			for (int x = min_x; x <= max_x; ++x) {
+				// Barycentric coordinates
+				float w1 = ((p2.y - p3.y) * (x - p3.x) + (p3.x - p2.x) * (y - p3.y)) / area;
+				float w2 = ((p3.y - p1.y) * (x - p1.x) + (p1.x - p3.x) * (y - p1.y)) / area;
+				float w3 = 1.0f - w1 - w2;
+
+				if (w1 >= 0 && w2 >= 0 && w3 >= 0) {					 // If point is inside triangle
+					float z = w1 * p1.z + w2 * p2.z + w3 * p3.z; // Interpolate depth
+					if (z < z_buffer[y][x]) {
+						z_buffer[y][x] = z;
+						buffer[y][x] = shading_char;
+					}
+				}
+			}
+		}
 	}
 
 	// Print the buffer

@@ -7,6 +7,7 @@
 #include <sstream>
 #include <string>
 #include <sys/ioctl.h> // Required for ioctl to get terminal size
+#include <termios.h>	 // Required for terminal control (raw mode)
 #include <unistd.h>		 // Required for STDOUT_FILENO
 #include <vector>
 
@@ -14,6 +15,10 @@
 bool g_verbose = false;
 // Global flag to enable color output
 bool g_enable_color = false;
+// Global flag to enable interactive mode
+bool g_interactive_mode = false;
+// Global rotation speed for interactive mode
+float g_interactive_speed = 5.0f; // Degrees per key press
 
 // Global camera rotation angles in degrees
 float g_cam_rot_x_deg = -30.0f; // Default X rotation for isometric view
@@ -551,6 +556,99 @@ bool loadStlFile(const std::string &filename, STLMesh &mesh) {
 	return false;
 }
 
+// Function to run the interactive mode
+void runInteractiveMode(STLMesh &mesh) {
+	// Save original terminal settings
+	struct termios old_tio, new_tio;
+	tcgetattr(STDIN_FILENO, &old_tio);
+	new_tio = old_tio;
+
+	// Set new terminal settings for raw mode
+	// ICANON disables canonical mode (line buffering)
+	// ECHO disables echoing typed characters
+	// VMIN=0, VTIME=0 makes read() non-blocking
+	new_tio.c_lflag &= (~ICANON & ~ECHO);
+	new_tio.c_cc[VMIN] = 0;
+	new_tio.c_cc[VTIME] = 0;
+	tcsetattr(STDIN_FILENO, TCSANOW, &new_tio);
+
+	// Disable cursor blinking
+	std::cout << "\033[?25l";
+
+	bool running = true;
+	while (running) {
+		// Clear screen and move cursor to home
+		std::cout << "\033[2J\033[H";
+
+		// Render the current frame
+		renderMeshToTerminal(mesh);
+
+		// --- Handle Input ---
+		char c;
+		int bytesRead = read(STDIN_FILENO, &c, 1);
+		if (bytesRead > 0) {
+			// Check for Arrow keys (multi-byte sequences: ESC [ A/B/C/D)
+			if (c == '\033') { // Escape sequence
+				char seq[3];
+				// Non-blocking read for subsequent bytes of sequence
+				if (read(STDIN_FILENO, &seq[0], 1) > 0 && read(STDIN_FILENO, &seq[1], 1) > 0) {
+					if (seq[0] == '[') {
+						switch (seq[1]) {
+						case 'A':
+							g_cam_rot_x_deg += g_interactive_speed;
+							break; // Up Arrow
+						case 'B':
+							g_cam_rot_x_deg -= g_interactive_speed;
+							break; // Down Arrow
+						case 'C':
+							g_cam_rot_y_deg += g_interactive_speed;
+							break; // Right Arrow
+						case 'D':
+							g_cam_rot_y_deg -= g_interactive_speed;
+							break; // Left Arrow
+						}
+					}
+				}
+			} else { // Single character input
+				switch (c) {
+				case 'q':
+					running = false;
+					break; // Quit
+				case 'w':
+				case 'k':
+					g_cam_rot_x_deg += g_interactive_speed;
+					break;
+				case 's':
+				case 'j':
+					g_cam_rot_x_deg -= g_interactive_speed;
+					break;
+				case 'a':
+				case 'h':
+					g_cam_rot_y_deg -= g_interactive_speed;
+					break;
+				case 'd':
+				case 'l':
+					g_cam_rot_y_deg += g_interactive_speed;
+					break;
+				case ' ': // Optionally add a space to reset view or pause
+					g_cam_rot_x_deg = -30.0f;
+					g_cam_rot_y_deg = 45.0f;
+					g_cam_rot_z_deg = 0.0f;
+					break;
+					// For Esc key press (ASCII 27), 'c' will be '\033' which is handled above
+				}
+			}
+		}
+		// Small delay to control refresh rate
+		usleep(50 * 1000); // 50ms = 20 FPS
+	}
+
+	// Restore original terminal settings
+	tcsetattr(STDIN_FILENO, TCSANOW, &old_tio);
+	// Re-enable cursor blinking
+	std::cout << "\033[?25h";
+}
+
 int main(int argc, char *argv[]) {
 	std::string filename;
 	for (int i = 1; i < argc; ++i) {
@@ -559,6 +657,8 @@ int main(int argc, char *argv[]) {
 			g_verbose = true;
 		} else if (arg == "-c" || arg == "--color") {
 			g_enable_color = true;
+		} else if (arg == "-i" || arg == "--interactive") {
+			g_interactive_mode = true;
 		} else if (arg == "-rx") {
 			if (i + 1 < argc) {
 				g_cam_rot_x_deg = std::stof(argv[++i]);
@@ -578,7 +678,8 @@ int main(int argc, char *argv[]) {
 
 	if (filename.empty()) {
 		std::cerr << "Usage: " << argv[0]
-							<< " [-v|--verbose] [-c|--color] [-rx <deg>] [-ry <deg>] [-rz <deg>] "
+							<< " [-v|--verbose] [-c|--color] [-i|--interactive] [-rx <deg>] [-ry "
+								 "<deg>] [-rz <deg>] "
 								 "<path_to_stl_file>"
 							<< std::endl;
 		return 1;
@@ -623,7 +724,11 @@ int main(int argc, char *argv[]) {
 			normalizeMesh(mesh, bbox);
 		}
 
-		renderMeshToTerminal(mesh);
+		if (g_interactive_mode) {
+			runInteractiveMode(mesh);
+		} else {
+			renderMeshToTerminal(mesh);
+		}
 
 	} else {
 		if (g_verbose)

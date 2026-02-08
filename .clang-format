@@ -1,0 +1,9 @@
+# .clang-format
+# Configuration for clang-format
+# Set to use tabs for indentation.
+
+BasedOnStyle: LLVM
+UseTab: Always
+IndentWidth: 2
+TabWidth: 2
+ColumnLimit: 88

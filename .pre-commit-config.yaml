@@ -1,0 +1,9 @@
+# .pre-commit-config.yaml
+# Configuration for pre-commit hooks.
+
+repos:
+-   repo: https://github.com/pre-commit/mirrors-clang-format
+    rev: v18.1.0 # Using a recent stable version of clang-format
+    hooks:
+    -   id: clang-format
+        types_or: [c++, c, cuda] # Specify file types to format

@@ -226,7 +226,15 @@ void renderMeshToTerminal(const STLMesh &mesh) {
 	}
 
 	int term_width = ws.ws_col;
-	int term_height = ws.ws_row - 2; // Leave one line for prompt
+	int term_height = ws.ws_row - 2; // Leave some lines for prompt
+
+	// Ensure minimum size for rendering
+	if (term_width < 10 || term_height < 10) {
+		if (g_verbose) {
+			std::cerr << "Terminal too small to render." << std::endl;
+		}
+		return;
+	}
 
 	// Create character buffer and Z-buffer
 	std::vector<std::string> buffer(term_height, std::string(term_width, ' '));
@@ -244,13 +252,29 @@ void renderMeshToTerminal(const STLMesh &mesh) {
 	float light_mag = std::sqrt(light_dir.dot(light_dir));
 	light_dir = light_dir * (1.0f / light_mag);
 
+	// Character aspect ratio (width / height). Common for terminals is 0.5 (half-width
+	// chars).
+	const float CHAR_ASPECT_RATIO = 0.5f;
+
+	// Calculate uniform scale to fit model (normalized to [-1,1]) into terminal
+	// maintaining aspect ratio
+	float scale_x_factor = (float)term_width / 2.0f;	// Map [-1,1] to [0, term_width]
+	float scale_y_factor = (float)term_height / 2.0f; // Map [-1,1] to [0, term_height]
+
+	// Adjust scale_x_factor by CHAR_ASPECT_RATIO to make X units visually match Y units
+	scale_x_factor /= CHAR_ASPECT_RATIO;
+
+	// Use the smaller of the two scale factors to ensure the model fits without
+	// distortion
+	float uniform_scale = std::min(scale_x_factor, scale_y_factor);
+
 	for (const auto &tri : mesh.triangles) {
 		Vec3f v1_view = view_matrix * tri.v1;
 		Vec3f v2_view = view_matrix * tri.v2;
 		Vec3f v3_view = view_matrix * tri.v3;
 		Vec3f normal_view = view_matrix * tri.normal;
 
-		if (normal_view.dot(v1_view) < 0) {
+		if (normal_view.dot(v1_view) < 0) { // Simple back-face culling (could be refined)
 			continue;
 		}
 
@@ -276,9 +300,12 @@ void renderMeshToTerminal(const STLMesh &mesh) {
 			shading_char = '.';
 
 		auto to_screen = [&](const Vec3f &v) {
-			float aspect_ratio = 0.5f;
-			return Vec3f((v.x * aspect_ratio + 1.0f) * (term_width / 2.0f),
-									 (-v.y + 1.0f) * (term_height / 2.0f), v.z);
+			// Apply uniform scale and translate to center of terminal
+			// X-coordinates need to be adjusted by CHAR_ASPECT_RATIO
+			int screen_x = static_cast<int>((v.x * uniform_scale / CHAR_ASPECT_RATIO) +
+																			(term_width / 2.0f));
+			int screen_y = static_cast<int>((-v.y * uniform_scale) + (term_height / 2.0f));
+			return Vec3f((float)screen_x, (float)screen_y, v.z);
 		};
 		Vec3f p1 = to_screen(v1_view);
 		Vec3f p2 = to_screen(v2_view);
@@ -293,6 +320,11 @@ void renderMeshToTerminal(const STLMesh &mesh) {
 
 		float area = (p2.y - p3.y) * (p1.x - p3.x) + (p3.x - p2.x) * (p1.y - p3.y);
 
+		// Handle degenerate triangles or those with zero area to prevent division by zero
+		if (std::abs(area) < std::numeric_limits<float>::epsilon()) {
+			continue;
+		}
+
 		for (int y = min_y; y <= max_y; ++y) {
 			for (int x = min_x; x <= max_x; ++x) {
 				float w1 = ((p2.y - p3.y) * (x - p3.x) + (p3.x - p2.x) * (y - p3.y)) / area;
@@ -301,7 +333,8 @@ void renderMeshToTerminal(const STLMesh &mesh) {
 
 				if (w1 >= 0 && w2 >= 0 && w3 >= 0) {
 					float z = w1 * p1.z + w2 * p2.z + w3 * p3.z;
-					if (z < z_buffer[y][x]) {
+					if (x >= 0 && x < term_width && y >= 0 && y < term_height &&
+							z < z_buffer[y][x]) {
 						z_buffer[y][x] = z;
 						buffer[y][x] = shading_char;
 					}

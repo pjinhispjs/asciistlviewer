@@ -343,7 +343,43 @@ void renderMeshToTerminal(const STLMesh &mesh) {
 			current_color =
 					std::clamp(current_color, COLOR_MIN, COLOR_MAX); // Ensure it's within bounds
 
-			current_char = '#'; // Use a visible character for solid color blocks
+			// Use character ramp even with color, for more detail
+
+			if (dp > 0.8)
+
+				current_char = '@';
+
+			else if (dp > 0.6)
+
+				current_char = '#';
+
+			else if (dp > 0.4)
+
+				current_char = '%';
+
+			else if (dp > 0.2)
+
+				current_char = '*';
+
+			else if (dp > 0.0)
+
+				current_char = '+';
+
+			else if (dp > -0.2)
+
+				current_char = ';';
+
+			else if (dp > -0.5)
+
+				current_char = ':';
+
+			else if (dp > -0.8)
+
+				current_char = ',';
+
+			else
+
+				current_char = '.';
 
 		} else {
 

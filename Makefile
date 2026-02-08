@@ -44,4 +44,6 @@ test: all
 	@echo "--- Running test with 3DBenchy.stl (Binary) (Custom Cam: Rotated Color) ---"
 	./$(TARGET) -c -rx 15 -ry 120 3DBenchy.stl || true
 	@echo ""
+	# To test interactive mode manually (press 'q' or 'Esc' to quit):
+	# ./$(TARGET) -i -c 3DBenchy.stl
 	@echo "Tests complete. Check output above."

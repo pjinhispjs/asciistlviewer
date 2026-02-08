@@ -630,6 +630,12 @@ void runInteractiveMode(STLMesh &mesh) {
 				case 'l':
 					g_cam_rot_y_deg += g_interactive_speed;
 					break;
+				case 'z': // Rotate around Z axis (roll counter-clockwise)
+					g_cam_rot_z_deg += g_interactive_speed;
+					break;
+				case 'x': // Rotate around Z axis (roll clockwise)
+					g_cam_rot_z_deg -= g_interactive_speed;
+					break;
 				case ' ': // Optionally add a space to reset view or pause
 					g_cam_rot_x_deg = -30.0f;
 					g_cam_rot_y_deg = 45.0f;

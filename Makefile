@@ -1,0 +1,23 @@
+CXX = g++
+CXXFLAGS = -std=c++17 -Wall -Wextra
+TARGET = stl_viewer
+SRC = stl_viewer.cc
+
+.PHONY: all clean test
+
+all: $(TARGET)
+
+$(TARGET): $(SRC)
+	$(CXX) $(CXXFLAGS) $(SRC) -o $(TARGET)
+
+clean:
+	rm -f $(TARGET)
+
+test: all
+	@echo "--- Running test with Sphericon.stl (ASCII) ---"
+	./$(TARGET) Sphericon.stl || true
+	@echo ""
+	@echo "--- Running test with Utah_teapot_(solid).stl (Binary) ---"
+	./$(TARGET) "Utah_teapot_(solid).stl" || true
+	@echo ""
+	@echo "Tests complete. Check output above."

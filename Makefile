@@ -32,4 +32,16 @@ test: all
 	@echo "--- Running test with 3DBenchy.stl (Binary) (Color) ---"
 	./$(TARGET) -c 3DBenchy.stl || true
 	@echo ""
+	@echo "--- Running test with 3DBenchy.stl (Binary) (Custom Cam: Front) ---"
+	./$(TARGET) -ry 0 -rx 0 3DBenchy.stl || true
+	@echo ""
+	@echo "--- Running test with 3DBenchy.stl (Binary) (Custom Cam: Top) ---"
+	./$(TARGET) -rx 90 3DBenchy.stl || true
+	@echo ""
+	@echo "--- Running test with 3DBenchy.stl (Binary) (Custom Cam: Side) ---"
+	./$(TARGET) -ry 90 3DBenchy.stl || true
+	@echo ""
+	@echo "--- Running test with 3DBenchy.stl (Binary) (Custom Cam: Rotated Color) ---"
+	./$(TARGET) -c -rx 15 -ry 120 3DBenchy.stl || true
+	@echo ""
 	@echo "Tests complete. Check output above."

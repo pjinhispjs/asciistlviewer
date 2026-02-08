@@ -15,6 +15,11 @@ bool g_verbose = false;
 // Global flag to enable color output
 bool g_enable_color = false;
 
+// Global camera rotation angles in degrees
+float g_cam_rot_x_deg = -30.0f; // Default X rotation for isometric view
+float g_cam_rot_y_deg = 45.0f;	// Default Y rotation for isometric view
+float g_cam_rot_z_deg = 0.0f;		// Default Z rotation
+
 // Represents a 3D vector or point.
 struct Vec3f {
 	float x, y, z;
@@ -223,29 +228,20 @@ void renderMeshToTerminal(const STLMesh &mesh) {
 	winsize ws;
 
 	if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1) {
-
 		ws.ws_col = 80;
-
 		ws.ws_row = 40;
-
 		if (g_verbose) {
-
 			std::cerr << "Warning: Could not get terminal size. Defaulting to 80x40."
-
 								<< std::endl;
 		}
 	}
 
 	int term_width = ws.ws_col;
-
 	int term_height = ws.ws_row - 2; // Leave some lines for prompt
 
 	// Ensure minimum size for rendering
-
 	if (term_width < 10 || term_height < 10) {
-
 		if (g_verbose) {
-
 			std::cerr << "Terminal too small to render." << std::endl;
 		}
 
@@ -253,54 +249,39 @@ void renderMeshToTerminal(const STLMesh &mesh) {
 	}
 
 	// Create character buffer and Z-buffer
-
 	std::vector<std::string> char_buffer(term_height, std::string(term_width, ' '));
-
 	std::vector<std::vector<int>> color_buffer(
 			term_height, std::vector<int>(term_width, -1)); // -1 indicates no color
-
 	std::vector<std::vector<float>> z_buffer(
-
 			term_height, std::vector<float>(term_width, std::numeric_limits<float>::max()));
 
 	// Define camera/view transformation
-
 	const float PI = std::acos(-1.0f);
-
-	Matrix4x4 view_matrix = makeRotationXMatrix(-30.0f * PI / 180.0f) *
-
-													makeRotationYMatrix(45.0f * PI / 180.0f);
+	Matrix4x4 view_matrix = makeRotationXMatrix(g_cam_rot_x_deg * PI / 180.0f) *
+													makeRotationYMatrix(g_cam_rot_y_deg * PI / 180.0f) *
+													makeRotationZMatrix(g_cam_rot_z_deg * PI / 180.0f);
 
 	// Simple fixed light source
-
 	Vec3f light_dir(0.0f, 0.5f, -1.0f);
 
 	// Normalize light direction
-
 	float light_mag = std::sqrt(light_dir.dot(light_dir));
-
 	light_dir = light_dir * (1.0f / light_mag);
 
 	// Character aspect ratio (width / height). Common for terminals is 0.5 (half-width
-
 	// chars).
-
 	const float CHAR_ASPECT_RATIO = 0.5f;
 
 	// Calculate uniform scale to fit model (normalized to [-1,1]) into terminal
-
 	// maintaining aspect ratio
 
-	float scale_x_factor = (float)term_width / 2.0f; // Map [-1,1] to [0, term_width]
-
+	float scale_x_factor = (float)term_width / 2.0f;	// Map [-1,1] to [0, term_width]
 	float scale_y_factor = (float)term_height / 2.0f; // Map [-1,1] to [0, term_height]
 
 	// Adjust scale_x_factor by CHAR_ASPECT_RATIO to make X units visually match Y units
-
 	scale_x_factor /= CHAR_ASPECT_RATIO;
 
 	// Use the smaller of the two scale factors to ensure the model fits without
-
 	// distortion
 
 	float uniform_scale = std::min(scale_x_factor, scale_y_factor);
@@ -308,181 +289,111 @@ void renderMeshToTerminal(const STLMesh &mesh) {
 	// Grayscale color ramp for 256-color terminals (codes 232-255)
 
 	const int COLOR_MIN = 232; // Darkest gray (almost black)
-
 	const int COLOR_MAX = 255; // Brightest white
-
 	const int COLOR_RANGE = COLOR_MAX - COLOR_MIN;
-
 	for (const auto &tri : mesh.triangles) {
-
 		Vec3f v1_view = view_matrix * tri.v1;
-
 		Vec3f v2_view = view_matrix * tri.v2;
-
 		Vec3f v3_view = view_matrix * tri.v3;
 
 		Vec3f normal_view = view_matrix * tri.normal;
 
 		if (normal_view.dot(v1_view) < 0) { // Simple back-face culling (could be refined)
-
 			continue;
 		}
 
 		float dp = normal_view.dot(light_dir); // Dot product for shading
-
 		char current_char = ' ';
-
 		int current_color = -1; // -1 means no specific color
 
 		if (g_enable_color) {
-
 			// Map dp from [-1, 1] to [COLOR_MIN, COLOR_MAX]
-
 			current_color = static_cast<int>(((dp + 1.0f) / 2.0f) * COLOR_RANGE + COLOR_MIN);
 
 			current_color =
 					std::clamp(current_color, COLOR_MIN, COLOR_MAX); // Ensure it's within bounds
 
 			// Use character ramp even with color, for more detail
-
 			if (dp > 0.8)
-
 				current_char = '@';
-
 			else if (dp > 0.6)
-
 				current_char = '#';
-
 			else if (dp > 0.4)
-
 				current_char = '%';
-
 			else if (dp > 0.2)
-
 				current_char = '*';
-
 			else if (dp > 0.0)
-
 				current_char = '+';
-
 			else if (dp > -0.2)
-
 				current_char = ';';
-
 			else if (dp > -0.5)
-
 				current_char = ':';
-
 			else if (dp > -0.8)
-
 				current_char = ',';
-
 			else
-
 				current_char = '.';
-
 		} else {
-
 			// Fallback to character ramp if color is not enabled
-
 			if (dp > 0.8)
-
 				current_char = '@';
-
 			else if (dp > 0.6)
-
 				current_char = '#';
-
 			else if (dp > 0.4)
-
 				current_char = '%';
-
 			else if (dp > 0.2)
-
 				current_char = '*';
-
 			else if (dp > 0.0)
-
 				current_char = '+';
-
 			else if (dp > -0.2)
-
 				current_char = ';';
-
 			else if (dp > -0.5)
-
 				current_char = ':';
-
 			else if (dp > -0.8)
-
 				current_char = ',';
-
 			else
-
 				current_char = '.';
 		}
 
 		auto to_screen = [&](const Vec3f &v) {
 			// Apply uniform scale and translate to center of terminal
-
 			// X-coordinates need to be adjusted by CHAR_ASPECT_RATIO
 
 			int screen_x = static_cast<int>((v.x * uniform_scale / CHAR_ASPECT_RATIO) +
-
 																			(term_width / 2.0f));
-
 			int screen_y = static_cast<int>((-v.y * uniform_scale) + (term_height / 2.0f));
-
 			return Vec3f((float)screen_x, (float)screen_y, v.z);
 		};
 
 		Vec3f p1 = to_screen(v1_view);
-
 		Vec3f p2 = to_screen(v2_view);
-
 		Vec3f p3 = to_screen(v3_view);
 
 		int min_x = std::max(0, static_cast<int>(std::min({p1.x, p2.x, p3.x})));
-
 		int max_x = std::min(term_width - 1,
-
 												 static_cast<int>(std::ceil(std::max({p1.x, p2.x, p3.x}))));
 
 		int min_y = std::max(0, static_cast<int>(std::min({p1.y, p2.y, p3.y})));
-
 		int max_y = std::min(term_height - 1,
-
 												 static_cast<int>(std::ceil(std::max({p1.y, p2.y, p3.y}))));
 
 		float area = (p2.y - p3.y) * (p1.x - p3.x) + (p3.x - p2.x) * (p1.y - p3.y);
 
 		if (std::abs(area) < std::numeric_limits<float>::epsilon()) {
-
 			continue; // Skip degenerate triangles
 		}
 
 		for (int y = min_y; y <= max_y; ++y) {
-
 			for (int x = min_x; x <= max_x; ++x) {
-
 				float w1 = ((p2.y - p3.y) * (x - p3.x) + (p3.x - p2.x) * (y - p3.y)) / area;
-
 				float w2 = ((p3.y - p1.y) * (x - p1.x) + (p1.x - p3.x) * (y - p1.y)) / area;
-
 				float w3 = 1.0f - w1 - w2;
 
 				if (w1 >= 0 && w2 >= 0 && w3 >= 0) {
-
 					float z = w1 * p1.z + w2 * p2.z + w3 * p3.z;
-
 					if (x >= 0 && x < term_width && y >= 0 && y < term_height &&
-
 							z < z_buffer[y][x]) {
-
 						z_buffer[y][x] = z;
-
 						char_buffer[y][x] = current_char;
-
 						color_buffer[y][x] = current_color;
 					}
 				}
@@ -491,39 +402,28 @@ void renderMeshToTerminal(const STLMesh &mesh) {
 	}
 
 	// Print the buffer
-
 	// ANSI escape code for resetting color
-
 	const std::string RESET_COLOR = "\033[0m";
-
 	for (int y = 0; y < term_height; ++y) {
-
 		std::string line_to_print;
-
 		int current_print_color = -1;
 
 		for (int x = 0; x < term_width; ++x) {
-
 			if (color_buffer[y][x] != current_print_color) {
-
 				if (current_print_color != -1) { // If there was a color, reset it
-
 					line_to_print += RESET_COLOR;
 				}
 
 				if (color_buffer[y][x] != -1) { // If new color, apply it
-
 					line_to_print += "\033[38;5;" + std::to_string(color_buffer[y][x]) + "m";
 				}
 
 				current_print_color = color_buffer[y][x];
 			}
-
 			line_to_print += char_buffer[y][x];
 		}
 
 		if (current_print_color != -1) { // Reset color at end of line if needed
-
 			line_to_print += RESET_COLOR;
 		}
 
@@ -531,10 +431,7 @@ void renderMeshToTerminal(const STLMesh &mesh) {
 	}
 
 	if (g_verbose) {
-
-		std::cout << "\nRendered " << mesh.triangles.size() << " triangles.\n"
-
-							<< std::endl;
+		std::cout << "\nRendered " << mesh.triangles.size() << " triangles.\n" << std::endl;
 	}
 }
 
@@ -662,6 +559,18 @@ int main(int argc, char *argv[]) {
 			g_verbose = true;
 		} else if (arg == "-c" || arg == "--color") {
 			g_enable_color = true;
+		} else if (arg == "-rx") {
+			if (i + 1 < argc) {
+				g_cam_rot_x_deg = std::stof(argv[++i]);
+			}
+		} else if (arg == "-ry") {
+			if (i + 1 < argc) {
+				g_cam_rot_y_deg = std::stof(argv[++i]);
+			}
+		} else if (arg == "-rz") {
+			if (i + 1 < argc) {
+				g_cam_rot_z_deg = std::stof(argv[++i]);
+			}
 		} else {
 			filename = arg;
 		}
@@ -669,7 +578,9 @@ int main(int argc, char *argv[]) {
 
 	if (filename.empty()) {
 		std::cerr << "Usage: " << argv[0]
-							<< " [-v|--verbose] [-c|--color] <path_to_stl_file>" << std::endl;
+							<< " [-v|--verbose] [-c|--color] [-rx <deg>] [-ry <deg>] [-rz <deg>] "
+								 "<path_to_stl_file>"
+							<< std::endl;
 		return 1;
 	}
 

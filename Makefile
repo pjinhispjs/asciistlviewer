@@ -15,9 +15,9 @@ clean:
 
 test: all
 	@echo "--- Running test with Sphericon.stl (ASCII) ---"
-	./$(TARGET) Sphericon.stl || true
+	./$(TARGET) -v Sphericon.stl || true
 	@echo ""
 	@echo "--- Running test with Utah_teapot_(solid).stl (Binary) ---"
-	./$(TARGET) "Utah_teapot_(solid).stl" || true
+	./$(TARGET) -v "Utah_teapot_(solid).stl" || true
 	@echo ""
 	@echo "Tests complete. Check output above."

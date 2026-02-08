@@ -10,6 +10,9 @@
 #include <unistd.h>		 // Required for STDOUT_FILENO
 #include <vector>
 
+// Global flag for verbose output
+bool g_verbose = false;
+
 // Represents a 3D vector or point.
 struct Vec3f {
 	float x, y, z;
@@ -37,7 +40,6 @@ struct Vec3f {
 };
 
 // Represents a single triangle (facet) in the STL mesh.
-// It consists of a normal vector and three vertices.
 struct Triangle {
 	Vec3f normal;
 	Vec3f v1;
@@ -207,10 +209,6 @@ void normalizeMesh(STLMesh &mesh, const BoundingBox &bbox) {
 		tri.v1 = transform_matrix * tri.v1;
 		tri.v2 = transform_matrix * tri.v2;
 		tri.v3 = transform_matrix * tri.v3;
-		// Normals also need to be transformed, but without translation component.
-		// For simple scaling/rotation, it's usually the inverse transpose of the model
-		// matrix, but for now, we'll just re-normalize if needed or keep it simple. For
-		// wireframe, normal isn't strictly necessary.
 	}
 }
 
@@ -221,8 +219,10 @@ void renderMeshToTerminal(const STLMesh &mesh) {
 	if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1) {
 		ws.ws_col = 80;
 		ws.ws_row = 40;
-		std::cerr << "Warning: Could not get terminal size. Defaulting to 80x40."
-							<< std::endl;
+		if (g_verbose) {
+			std::cerr << "Warning: Could not get terminal size. Defaulting to 80x40."
+								<< std::endl;
+		}
 	}
 
 	int term_width = ws.ws_col;
@@ -245,18 +245,15 @@ void renderMeshToTerminal(const STLMesh &mesh) {
 	light_dir = light_dir * (1.0f / light_mag);
 
 	for (const auto &tri : mesh.triangles) {
-		// Transform vertices and normal to view-space
 		Vec3f v1_view = view_matrix * tri.v1;
 		Vec3f v2_view = view_matrix * tri.v2;
 		Vec3f v3_view = view_matrix * tri.v3;
 		Vec3f normal_view = view_matrix * tri.normal;
 
-		// --- BACK-FACE CULLING ---
 		if (normal_view.dot(v1_view) < 0) {
 			continue;
 		}
 
-		// --- FLAT SHADING ---
 		float dp = normal_view.dot(light_dir);
 		char shading_char = ' ';
 		if (dp > 0.8)
@@ -278,9 +275,7 @@ void renderMeshToTerminal(const STLMesh &mesh) {
 		else
 			shading_char = '.';
 
-		// Project to screen coordinates
 		auto to_screen = [&](const Vec3f &v) {
-			// Aspect ratio correction (characters are taller than they are wide)
 			float aspect_ratio = 0.5f;
 			return Vec3f((v.x * aspect_ratio + 1.0f) * (term_width / 2.0f),
 									 (-v.y + 1.0f) * (term_height / 2.0f), v.z);
@@ -289,7 +284,6 @@ void renderMeshToTerminal(const STLMesh &mesh) {
 		Vec3f p2 = to_screen(v2_view);
 		Vec3f p3 = to_screen(v3_view);
 
-		// --- RASTERIZATION (using bounding box and barycentric coordinates) ---
 		int min_x = std::max(0, static_cast<int>(std::min({p1.x, p2.x, p3.x})));
 		int max_x = std::min(term_width - 1,
 												 static_cast<int>(std::ceil(std::max({p1.x, p2.x, p3.x}))));
@@ -301,13 +295,12 @@ void renderMeshToTerminal(const STLMesh &mesh) {
 
 		for (int y = min_y; y <= max_y; ++y) {
 			for (int x = min_x; x <= max_x; ++x) {
-				// Barycentric coordinates
 				float w1 = ((p2.y - p3.y) * (x - p3.x) + (p3.x - p2.x) * (y - p3.y)) / area;
 				float w2 = ((p3.y - p1.y) * (x - p1.x) + (p1.x - p3.x) * (y - p1.y)) / area;
 				float w3 = 1.0f - w1 - w2;
 
-				if (w1 >= 0 && w2 >= 0 && w3 >= 0) {					 // If point is inside triangle
-					float z = w1 * p1.z + w2 * p2.z + w3 * p3.z; // Interpolate depth
+				if (w1 >= 0 && w2 >= 0 && w3 >= 0) {
+					float z = w1 * p1.z + w2 * p2.z + w3 * p3.z;
 					if (z < z_buffer[y][x]) {
 						z_buffer[y][x] = z;
 						buffer[y][x] = shading_char;
@@ -317,11 +310,12 @@ void renderMeshToTerminal(const STLMesh &mesh) {
 		}
 	}
 
-	// Print the buffer
 	for (const auto &row : buffer) {
 		std::cout << row << '\n';
 	}
-	std::cout << "\nRendered " << mesh.triangles.size() << " triangles.\n" << std::endl;
+	if (g_verbose) {
+		std::cout << "\nRendered " << mesh.triangles.size() << " triangles.\n" << std::endl;
+	}
 }
 
 // Reads a binary STL file.
@@ -360,7 +354,6 @@ bool readBinary(std::ifstream &file, STLMesh &mesh) {
 bool readAscii(std::ifstream &file, STLMesh &mesh) {
 	std::string line, keyword;
 
-	// Read solid name
 	std::getline(file, line);
 	std::stringstream ss(line);
 	ss >> keyword >> mesh.name;
@@ -368,27 +361,20 @@ bool readAscii(std::ifstream &file, STLMesh &mesh) {
 	while (std::getline(file, line)) {
 		std::stringstream line_ss(line);
 		line_ss >> keyword;
-		if (keyword == "endsolid") {
+		if (keyword == "endsolid")
 			break;
-		}
 		if (keyword == "facet") {
 			Triangle tri;
 			line_ss >> keyword >> tri.normal.x >> tri.normal.y >> tri.normal.z;
-
 			std::getline(file, line); // outer loop
-
 			std::getline(file, line); // vertex 1
 			std::stringstream(line) >> keyword >> tri.v1.x >> tri.v1.y >> tri.v1.z;
-
 			std::getline(file, line); // vertex 2
 			std::stringstream(line) >> keyword >> tri.v2.x >> tri.v2.y >> tri.v2.z;
-
 			std::getline(file, line); // vertex 3
 			std::stringstream(line) >> keyword >> tri.v3.x >> tri.v3.y >> tri.v3.z;
-
 			std::getline(file, line); // endloop
 			std::getline(file, line); // endfacet
-
 			mesh.triangles.push_back(tri);
 		}
 	}
@@ -396,7 +382,6 @@ bool readAscii(std::ifstream &file, STLMesh &mesh) {
 }
 
 bool loadStlFile(const std::string &filename, STLMesh &mesh) {
-	// Open in binary mode to inspect the start
 	std::ifstream file(filename, std::ios::binary);
 	if (!file.is_open()) {
 		std::cerr << "Error: Could not open file " << filename << std::endl;
@@ -406,88 +391,80 @@ bool loadStlFile(const std::string &filename, STLMesh &mesh) {
 	char solid_check[6] = {0};
 	file.read(solid_check, 5);
 	solid_check[5] = '\0';
-	file.seekg(0, std::ios::beg); // Reset file pointer
+	file.seekg(0, std::ios::beg);
 
 	if (std::string(solid_check) == "solid") {
-		// ASCII file
-		std::cout << "Detected ASCII STL file." << std::endl;
+		if (g_verbose)
+			std::cout << "Detected ASCII STL file." << std::endl;
 		return readAscii(file, mesh);
 	} else {
-		// Binary file
-		std::cout << "Detected Binary STL file." << std::endl;
+		if (g_verbose)
+			std::cout << "Detected Binary STL file." << std::endl;
 		return readBinary(file, mesh);
 	}
 }
 
 int main(int argc, char *argv[]) {
-	if (argc != 2) {
-		std::cerr << "Usage: " << argv[0] << " <path_to_stl_file>" << std::endl;
+	std::string filename;
+	for (int i = 1; i < argc; ++i) {
+		std::string arg = argv[i];
+		if (arg == "-v" || arg == "--verbose") {
+			g_verbose = true;
+		} else {
+			filename = arg;
+		}
+	}
+
+	if (filename.empty()) {
+		std::cerr << "Usage: " << argv[0] << " [-v|--verbose] <path_to_stl_file>"
+							<< std::endl;
 		return 1;
 	}
 
-	std::string filename = argv[1];
 	STLMesh mesh;
 
-	std::cout << "Attempting to load STL file: " << filename << std::endl;
+	if (g_verbose)
+		std::cout << "Attempting to load STL file: " << filename << std::endl;
 	if (loadStlFile(filename, mesh)) {
-		std::cout << "Successfully loaded STL file." << std::endl;
-		std::cout << "Mesh name: " << (mesh.name.empty() ? "N/A" : mesh.name) << std::endl;
-		std::cout << "Number of triangles: " << mesh.triangles.size() << std::endl;
+		if (g_verbose) {
+			std::cout << "Successfully loaded STL file." << std::endl;
+			std::cout << "Mesh name: " << (mesh.name.empty() ? "N/A" : mesh.name)
+								<< std::endl;
+			std::cout << "Number of triangles: " << mesh.triangles.size() << std::endl;
 
-		BoundingBox bbox = calculateBoundingBox(mesh);
-		std::cout << "Bounding Box Min: (" << bbox.min.x << ", " << bbox.min.y << ", "
-							<< bbox.min.z << ")" << std::endl;
-		std::cout << "Bounding Box Max: (" << bbox.max.x << ", " << bbox.max.y << ", "
-							<< bbox.max.z << ")" << std::endl;
-		std::cout << "Bounding Box Size: (" << (bbox.max.x - bbox.min.x) << ", "
-							<< (bbox.max.y - bbox.min.y) << ", " << (bbox.max.z - bbox.min.z) << ")"
-							<< std::endl;
+			BoundingBox bbox = calculateBoundingBox(mesh);
+			std::cout << "Bounding Box Min: (" << bbox.min.x << ", " << bbox.min.y << ", "
+								<< bbox.min.z << ")" << std::endl;
+			std::cout << "Bounding Box Max: (" << bbox.max.x << ", " << bbox.max.y << ", "
+								<< bbox.max.z << ")" << std::endl;
+			std::cout << "Bounding Box Size: (" << (bbox.max.x - bbox.min.x) << ", "
+								<< (bbox.max.y - bbox.min.y) << ", " << (bbox.max.z - bbox.min.z) << ")"
+								<< std::endl;
 
-		// Normalize the mesh
-		normalizeMesh(mesh, bbox);
-		std::cout << "\nMesh normalized to origin and scaled." << std::endl;
-		BoundingBox normalized_bbox =
-				calculateBoundingBox(mesh); // Recalculate for verification
-		std::cout << "Normalized Bounding Box Min: (" << normalized_bbox.min.x << ", "
-							<< normalized_bbox.min.y << ", " << normalized_bbox.min.z << ")"
-							<< std::endl;
-		std::cout << "Normalized Bounding Box Max: (" << normalized_bbox.max.x << ", "
-							<< normalized_bbox.max.y << ", " << normalized_bbox.max.z << ")"
-							<< std::endl;
-		std::cout << "Normalized Bounding Box Size: ("
-							<< (normalized_bbox.max.x - normalized_bbox.min.x) << ", "
-							<< (normalized_bbox.max.y - normalized_bbox.min.y) << ", "
-							<< (normalized_bbox.max.z - normalized_bbox.min.z) << ")" << std::endl;
+			normalizeMesh(mesh, bbox);
 
-		// Render the mesh to terminal
+			std::cout << "\nMesh normalized to origin and scaled." << std::endl;
+			BoundingBox normalized_bbox = calculateBoundingBox(mesh);
+			std::cout << "Normalized Bounding Box Min: (" << normalized_bbox.min.x << ", "
+								<< normalized_bbox.min.y << ", " << normalized_bbox.min.z << ")"
+								<< std::endl;
+			std::cout << "Normalized Bounding Box Max: (" << normalized_bbox.max.x << ", "
+								<< normalized_bbox.max.y << ", " << normalized_bbox.max.z << ")"
+								<< std::endl;
+			std::cout << "Normalized Bounding Box Size: ("
+								<< (normalized_bbox.max.x - normalized_bbox.min.x) << ", "
+								<< (normalized_bbox.max.y - normalized_bbox.min.y) << ", "
+								<< (normalized_bbox.max.z - normalized_bbox.min.z) << ")" << std::endl;
+		} else {
+			BoundingBox bbox = calculateBoundingBox(mesh);
+			normalizeMesh(mesh, bbox);
+		}
+
 		renderMeshToTerminal(mesh);
 
-		// --- Matrix Math Demonstration ---
-		std::cout << "\n--- Matrix Math Demonstration ---" << std::endl;
-		Matrix4x4 identity; // Default constructor creates identity
-		Vec3f test_vec = {1.0f, 2.0f, 3.0f};
-		Vec3f transformed_vec = identity * test_vec;
-		std::cout << "Identity * (1,2,3) = (" << transformed_vec.x << ","
-							<< transformed_vec.y << "," << transformed_vec.z << ")" << std::endl;
-
-		Matrix4x4 translate = makeTranslationMatrix(5.0f, -1.0f, 0.0f);
-		transformed_vec = translate * test_vec;
-		std::cout << "Translate(5,-1,0) * (1,2,3) = (" << transformed_vec.x << ","
-							<< transformed_vec.y << "," << transformed_vec.z << ")" << std::endl;
-
-		Matrix4x4 scale = makeScalingMatrix(2.0f, 0.5f, 1.0f);
-		transformed_vec = scale * test_vec;
-		std::cout << "Scale(2,0.5,1) * (1,2,3) = (" << transformed_vec.x << ","
-							<< transformed_vec.y << "," << transformed_vec.z << ")" << std::endl;
-
-		Matrix4x4 rotY =
-				makeRotationYMatrix(M_PI / 2.0f);							// Rotate 90 degrees around Y axis
-		transformed_vec = rotY * Vec3f(1.0f, 0.0f, 0.0f); // Rotate X-axis vector
-		std::cout << "RotateY(90deg) * (1,0,0) = (" << transformed_vec.x << ","
-							<< transformed_vec.y << "," << transformed_vec.z << ")" << std::endl;
-
 	} else {
-		std::cerr << "Error: Failed to load STL file." << std::endl;
+		if (g_verbose)
+			std::cerr << "Error: Failed to load STL file." << std::endl;
 		return 1;
 	}
 	return 0;

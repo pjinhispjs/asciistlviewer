@@ -20,10 +20,14 @@ bool g_interactive_mode = false;
 // Global rotation speed for interactive mode
 float g_interactive_speed = 5.0f; // Degrees per key press
 
+const float DEFAULT_X = -120.0;
+const float DEFAULT_Y = 0.0;
+const float DEFAULT_Z = 30.0;
+
 // Global camera rotation angles in degrees
-float g_cam_rot_x_deg = -30.0f; // Default X rotation for isometric view
-float g_cam_rot_y_deg = 45.0f;	// Default Y rotation for isometric view
-float g_cam_rot_z_deg = 0.0f;		// Default Z rotation
+float g_cam_rot_x_deg = DEFAULT_X; // Default X rotation for isometric view
+float g_cam_rot_y_deg = DEFAULT_Y; // Default Y rotation for isometric view
+float g_cam_rot_z_deg = DEFAULT_Z; // Default Z rotation
 
 // Represents a 3D vector or point.
 struct Vec3f {
@@ -196,6 +200,26 @@ Matrix4x4 makeRotationZMatrix(float angle_rad) {
 	return mat;
 }
 
+char characterRamp(float dp) {
+	if (dp > 0.8)
+		return '@';
+	if (dp > 0.6)
+		return '#';
+	if (dp > 0.4)
+		return '%';
+	if (dp > 0.2)
+		return '*';
+	if (dp > 0.0)
+		return '+';
+	if (dp > -0.2)
+		return ';';
+	if (dp > -0.5)
+		return ':';
+	if (dp > -0.8)
+		return ',';
+	return '.';
+}
+
 // Function to normalize the mesh to a unit cube (or similar)
 void normalizeMesh(STLMesh &mesh, const BoundingBox &bbox) {
 	if (mesh.triangles.empty()) {
@@ -303,60 +327,23 @@ void renderMeshToTerminal(const STLMesh &mesh) {
 
 		Vec3f normal_view = view_matrix * tri.normal;
 
-		if (normal_view.dot(v1_view) < 0) { // Simple back-face culling (could be refined)
+		if (normal_view.dot(v1_view) < 0) {
+			// Simple back-face culling (could be refined)
 			continue;
 		}
 
-		float dp = normal_view.dot(light_dir); // Dot product for shading
-		char current_char = ' ';
+		// Dot product for shading
+		float dp = normal_view.dot(light_dir);
+		// Use character ramp for more detail
+		char current_char = characterRamp(dp);
+
 		int current_color = -1; // -1 means no specific color
 
 		if (g_enable_color) {
 			// Map dp from [-1, 1] to [COLOR_MIN, COLOR_MAX]
 			current_color = static_cast<int>(((dp + 1.0f) / 2.0f) * COLOR_RANGE + COLOR_MIN);
-
-			current_color =
-					std::clamp(current_color, COLOR_MIN, COLOR_MAX); // Ensure it's within bounds
-
-			// Use character ramp even with color, for more detail
-			if (dp > 0.8)
-				current_char = '@';
-			else if (dp > 0.6)
-				current_char = '#';
-			else if (dp > 0.4)
-				current_char = '%';
-			else if (dp > 0.2)
-				current_char = '*';
-			else if (dp > 0.0)
-				current_char = '+';
-			else if (dp > -0.2)
-				current_char = ';';
-			else if (dp > -0.5)
-				current_char = ':';
-			else if (dp > -0.8)
-				current_char = ',';
-			else
-				current_char = '.';
-		} else {
-			// Fallback to character ramp if color is not enabled
-			if (dp > 0.8)
-				current_char = '@';
-			else if (dp > 0.6)
-				current_char = '#';
-			else if (dp > 0.4)
-				current_char = '%';
-			else if (dp > 0.2)
-				current_char = '*';
-			else if (dp > 0.0)
-				current_char = '+';
-			else if (dp > -0.2)
-				current_char = ';';
-			else if (dp > -0.5)
-				current_char = ':';
-			else if (dp > -0.8)
-				current_char = ',';
-			else
-				current_char = '.';
+			// Ensure it's within bounds
+			current_color = std::clamp(current_color, COLOR_MIN, COLOR_MAX);
 		}
 
 		auto to_screen = [&](const Vec3f &v) {
@@ -415,11 +402,13 @@ void renderMeshToTerminal(const STLMesh &mesh) {
 
 		for (int x = 0; x < term_width; ++x) {
 			if (color_buffer[y][x] != current_print_color) {
-				if (current_print_color != -1) { // If there was a color, reset it
+				if (current_print_color != -1) {
+					// If there was a color, reset it
 					line_to_print += RESET_COLOR;
 				}
 
-				if (color_buffer[y][x] != -1) { // If new color, apply it
+				if (color_buffer[y][x] != -1) {
+					// If new color, apply it
 					line_to_print += "\033[38;5;" + std::to_string(color_buffer[y][x]) + "m";
 				}
 
@@ -428,7 +417,8 @@ void renderMeshToTerminal(const STLMesh &mesh) {
 			line_to_print += char_buffer[y][x];
 		}
 
-		if (current_print_color != -1) { // Reset color at end of line if needed
+		if (current_print_color != -1) {
+			// Reset color at end of line if needed
 			line_to_print += RESET_COLOR;
 		}
 
@@ -524,7 +514,8 @@ bool loadStlFile(const std::string &filename, STLMesh &mesh) {
 	// Get actual file size
 	file.seekg(0, std::ios::end);
 	std::streampos file_size_pos = file.tellg();
-	file.seekg(0, std::ios::beg); // Reset file pointer
+	// Reset file pointer
+	file.seekg(0, std::ios::beg);
 
 	// Calculate expected binary size
 	// 80 bytes (header) + 4 bytes (num_triangles) + num_triangles * 50 bytes (per
@@ -601,10 +592,10 @@ void runInteractiveMode(STLMesh &mesh) {
 							g_cam_rot_x_deg -= g_interactive_speed;
 							break; // Down Arrow
 						case 'C':
-							g_cam_rot_y_deg += g_interactive_speed;
+							g_cam_rot_z_deg += g_interactive_speed;
 							break; // Right Arrow
 						case 'D':
-							g_cam_rot_y_deg -= g_interactive_speed;
+							g_cam_rot_z_deg -= g_interactive_speed;
 							break; // Left Arrow
 						}
 					}
@@ -624,22 +615,22 @@ void runInteractiveMode(STLMesh &mesh) {
 					break;
 				case 'a':
 				case 'h':
-					g_cam_rot_y_deg -= g_interactive_speed;
+					g_cam_rot_z_deg -= g_interactive_speed;
 					break;
 				case 'd':
 				case 'l':
-					g_cam_rot_y_deg += g_interactive_speed;
-					break;
-				case 'z': // Rotate around Z axis (roll counter-clockwise)
 					g_cam_rot_z_deg += g_interactive_speed;
 					break;
+				case 'z': // Rotate around Z axis (roll counter-clockwise)
+					g_cam_rot_y_deg += g_interactive_speed;
+					break;
 				case 'x': // Rotate around Z axis (roll clockwise)
-					g_cam_rot_z_deg -= g_interactive_speed;
+					g_cam_rot_y_deg -= g_interactive_speed;
 					break;
 				case ' ': // Optionally add a space to reset view or pause
-					g_cam_rot_x_deg = -30.0f;
-					g_cam_rot_y_deg = 45.0f;
-					g_cam_rot_z_deg = 0.0f;
+					g_cam_rot_x_deg = DEFAULT_X;
+					g_cam_rot_y_deg = DEFAULT_Y;
+					g_cam_rot_z_deg = DEFAULT_Z;
 					break;
 					// For Esc key press (ASCII 27), 'c' will be '\033' which is handled above
 				}

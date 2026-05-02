@@ -2,6 +2,8 @@ CXX = g++
 CXXFLAGS = -std=c++17 -Wall -Wextra
 TARGET = stl_viewer
 SRC = stl_viewer.cc
+PREFIX ?= /usr/local
+BINDIR ?= $(PREFIX)/bin
 
 .PHONY: all clean test
 
@@ -12,6 +14,11 @@ $(TARGET): $(SRC)
 
 clean:
 	rm -f $(TARGET)
+
+install: $(TARGET)
+	mkdir -p $(BINDIR)
+	cp $(TARGET) $(BINDIR)
+	chmod +x $(BINDIR)/$(TARGET)
 
 test: all
 	@echo "--- Running test with Sphericon.stl (ASCII) (Verbose) ---"

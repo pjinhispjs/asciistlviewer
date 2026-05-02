@@ -19,6 +19,11 @@ bool g_enable_color = false;
 bool g_interactive_mode = false;
 // Global rotation speed for interactive mode
 float g_interactive_speed = 5.0f; // Degrees per key press
+// Global output filename
+std::string g_output_filename;
+// Global output dimensions
+int g_output_width = 0;
+int g_output_height = 0;
 
 const float DEFAULT_X = -120.0;
 const float DEFAULT_Y = 0.0;
@@ -250,23 +255,34 @@ void normalizeMesh(STLMesh &mesh, const BoundingBox &bbox) {
 
 // Renders the mesh as a shaded object to the terminal using ASCII characters or colors.
 
-void renderMeshToTerminal(const STLMesh &mesh) {
+void renderMeshToTerminal(const STLMesh &mesh, std::ostream &output_stream = std::cout,
+													int custom_width = 0, int custom_height = 0) {
 
-	// Get terminal dimensions
+	// Get terminal dimensions or use custom dimensions
+	int term_width, term_height;
 
-	winsize ws;
-
-	if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1) {
-		ws.ws_col = 80;
-		ws.ws_row = 40;
+	if (custom_width > 0 && custom_height > 0) {
+		// Use custom dimensions for file output
+		term_width = custom_width;
+		term_height = custom_height;
 		if (g_verbose) {
-			std::cerr << "Warning: Could not get terminal size. Defaulting to 80x40."
+			std::cout << "Using custom dimensions: " << custom_width << "x" << custom_height
 								<< std::endl;
 		}
+	} else {
+		// Use terminal dimensions
+		winsize ws;
+		if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1) {
+			ws.ws_col = 80;
+			ws.ws_row = 40;
+			if (g_verbose) {
+				std::cerr << "Warning: Could not get terminal size. Defaulting to 80x40."
+									<< std::endl;
+			}
+		}
+		term_width = ws.ws_col;
+		term_height = ws.ws_row - 2; // Leave some lines for prompt
 	}
-
-	int term_width = ws.ws_col;
-	int term_height = ws.ws_row - 2; // Leave some lines for prompt
 
 	// Ensure minimum size for rendering
 	if (term_width < 10 || term_height < 10) {
@@ -422,7 +438,7 @@ void renderMeshToTerminal(const STLMesh &mesh) {
 			line_to_print += RESET_COLOR;
 		}
 
-		std::cout << line_to_print << '\n';
+		output_stream << line_to_print << '\n';
 	}
 
 	if (g_verbose) {
@@ -668,6 +684,18 @@ int main(int argc, char *argv[]) {
 			if (i + 1 < argc) {
 				g_cam_rot_z_deg = std::stof(argv[++i]);
 			}
+		} else if (arg == "-o") {
+			if (i + 1 < argc) {
+				g_output_filename = argv[++i];
+			}
+		} else if (arg == "-w") {
+			if (i + 1 < argc) {
+				g_output_width = std::stoi(argv[++i]);
+			}
+		} else if (arg == "-h") {
+			if (i + 1 < argc) {
+				g_output_height = std::stoi(argv[++i]);
+			}
 		} else {
 			filename = arg;
 		}
@@ -676,7 +704,7 @@ int main(int argc, char *argv[]) {
 	if (filename.empty()) {
 		std::cerr << "Usage: " << argv[0]
 							<< " [-v|--verbose] [-c|--color] [-i|--interactive] [-rx <deg>] [-ry "
-								 "<deg>] [-rz <deg>] "
+								 "<deg>] [-rz <deg>] [-o <output_file>] [-w <width>] [-h <height>] "
 								 "<path_to_stl_file>"
 							<< std::endl;
 		return 1;
@@ -724,9 +752,22 @@ int main(int argc, char *argv[]) {
 		if (g_interactive_mode) {
 			runInteractiveMode(mesh);
 		} else {
-			renderMeshToTerminal(mesh);
+			if (!g_output_filename.empty()) {
+				std::ofstream output_file(g_output_filename);
+				if (!output_file.is_open()) {
+					std::cerr << "Error: Could not open output file " << g_output_filename
+										<< std::endl;
+					return 1;
+				}
+				renderMeshToTerminal(mesh, output_file, g_output_width, g_output_height);
+				output_file.close();
+				if (g_verbose) {
+					std::cout << "Output saved to " << g_output_filename << std::endl;
+				}
+			} else {
+				renderMeshToTerminal(mesh, std::cout, g_output_width, g_output_height);
+			}
 		}
-
 	} else {
 		if (g_verbose)
 			std::cerr << "Error: Failed to load STL file." << std::endl;

@@ -4,28 +4,18 @@ This document outlines potential future enhancements for the STL terminal viewer
 
 ## Rendering Improvements (Visual Quality & Detail)
 
-1.  **User-Defined View/Camera Controls:**
-    *   Allow users to specify camera rotation angles (e.g., around X, Y, or Z axes) via command-line arguments. This would enable viewing the model from any desired orientation.
-    *   **Current status:** Implemented.
-2.  **Perspective Projection:**
+1.  **Perspective Projection:**
     *   Implement a perspective projection instead of the current orthographic projection, making objects appear to recede into the distance for added realism.
-3.  **Custom Light Source Position:**
+2.  **Custom Light Source Position:**
     *   Allow defining the direction of the light source via command-line arguments to explore different lighting effects.
-4.  **Full-Color Shading (Beyond Grayscale):**
+3.  **Full-Color Shading (Beyond Grayscale):**
     *   Expand color output to use a wider range of the 256-color palette (or true color) for more vibrant and informative visual output.
-5.  **Braille Character Rendering:**
+4.  **Braille Character Rendering:**
     *   Utilize Unicode Braille characters to achieve a significantly higher effective resolution in the terminal display.
-
-## Functionality & Usability
-
-6.  **Output to File:**
-    *   Add an option (e.g., `-o <filename>`) to save the generated ASCII/color art directly to a text file.
-7.  **Interactive Mode:**
-    *   Implemented interactive rotation (X, Y, Z axes) with WASD/HJKL/arrow keys.
 
 ## Error Handling & Robustness
 
-8.  **More Specific STL Parsing Errors:**
+5.  **More Specific STL Parsing Errors:**
     *   Provide more detailed error messages when STL file parsing fails, indicating the exact nature of the problem.
-9.  **File Not Found/Permissions:**
+6.  **File Not Found/Permissions:**
     *   Improve user-friendly messages for common file-related errors.

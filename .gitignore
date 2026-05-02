@@ -1,2 +1,3 @@
 stl_viewer
 .venv/
+*.stl

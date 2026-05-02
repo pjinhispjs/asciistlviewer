@@ -20,7 +20,16 @@ install: $(TARGET)
 	cp $(TARGET) $(BINDIR)
 	chmod +x $(BINDIR)/$(TARGET)
 
-test: all
+Sphericon.stl:
+	wget https://upload.wikimedia.org/wikipedia/commons/b/b1/Sphericon.stl
+
+Utah_teapot_(solid).stl:
+	wget https://upload.wikimedia.org/wikipedia/commons/9/93/Utah_teapot_%28solid%29.stl
+
+3DBenchy.stl:
+	wget https://raw.githubusercontent.com/CreativeTools/3DBenchy/refs/heads/master/Single-part/3DBenchy.stl
+
+test: all Sphericon.stl Utah_teapot_(solid).stl 3DBenchy.stl
 	@echo "--- Running test with Sphericon.stl (ASCII) (Verbose) ---"
 	./$(TARGET) -v Sphericon.stl || true
 	@echo ""

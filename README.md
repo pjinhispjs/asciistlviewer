@@ -46,6 +46,7 @@ The program supports several command-line flags:
 -   `-rx <deg>`: Set the initial rotation around the X-axis in degrees. Default: -30.
 -   `-ry <deg>`: Set the initial rotation around the Y-axis in degrees. Default: 45.
 -   `-rz <deg>`: Set the initial rotation around the Z-axis in degrees. Default: 0.
+-   `-o <filename>`, : Output to a file instead of stdout
 
 **Combined Example:**
 ```bash

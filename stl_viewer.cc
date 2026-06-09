@@ -1,777 +1,791 @@
-#include <algorithm> // Required for std::max with initializer_list
-#include <cmath>		 // Required for sin, cos
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
-#include <limits> // Required for std::numeric_limits
+#include <limits>
 #include <sstream>
 #include <string>
-#include <sys/ioctl.h> // Required for ioctl to get terminal size
-#include <termios.h>	 // Required for terminal control (raw mode)
-#include <unistd.h>		 // Required for STDOUT_FILENO
+#include <sys/ioctl.h>
+#include <termios.h>
+#include <unistd.h>
 #include <vector>
 
-// Global flag for verbose output
 bool g_verbose = false;
-// Global flag to enable color output
 bool g_enable_color = false;
-// Global flag to enable interactive mode
 bool g_interactive_mode = false;
-// Global rotation speed for interactive mode
-float g_interactive_speed = 5.0f; // Degrees per key press
-// Global output filename
+float g_interactive_speed = 5.0f;
+
 std::string g_output_filename;
-// Global output dimensions
 int g_output_width = 0;
 int g_output_height = 0;
 
+// Defaults for isometric view
 const float DEFAULT_X = -120.0;
 const float DEFAULT_Y = 0.0;
 const float DEFAULT_Z = 30.0;
 
 // Global camera rotation angles in degrees
-float g_cam_rot_x_deg = DEFAULT_X; // Default X rotation for isometric view
-float g_cam_rot_y_deg = DEFAULT_Y; // Default Y rotation for isometric view
-float g_cam_rot_z_deg = DEFAULT_Z; // Default Z rotation
+float g_cam_rot_x_deg = DEFAULT_X;
+float g_cam_rot_y_deg = DEFAULT_Y;
+float g_cam_rot_z_deg = DEFAULT_Z;
 
 // Represents a 3D vector or point.
 struct Vec3f {
-	float x, y, z;
+  float x, y, z;
 
-	// Constructor with default arguments for convenience
-	Vec3f(float _x = 0.0f, float _y = 0.0f, float _z = 0.0f) : x(_x), y(_y), z(_z) {}
+  Vec3f(float _x = 0.0f, float _y = 0.0f, float _z = 0.0f)
+      : x(_x), y(_y), z(_z) {}
 
-	// Simple vector addition
-	Vec3f operator+(const Vec3f &other) const {
-		return {x + other.x, y + other.y, z + other.z};
-	}
+  Vec3f operator+(const Vec3f &other) const {
+    return {x + other.x, y + other.y, z + other.z};
+  }
 
-	// Simple vector subtraction
-	Vec3f operator-(const Vec3f &other) const {
-		return {x - other.x, y - other.y, z - other.z};
-	}
+  Vec3f operator-(const Vec3f &other) const {
+    return {x - other.x, y - other.y, z - other.z};
+  }
 
-	// Scalar multiplication
-	Vec3f operator*(float scalar) const { return {x * scalar, y * scalar, z * scalar}; }
+  Vec3f operator*(float scalar) const {
+    return {x * scalar, y * scalar, z * scalar};
+  }
 
-	// Dot product
-	float dot(const Vec3f &other) const {
-		return x * other.x + y * other.y + z * other.z;
-	}
+  // Dot product
+  float dot(const Vec3f &other) const {
+    return x * other.x + y * other.y + z * other.z;
+  }
 };
 
 // Represents a single triangle (facet) in the STL mesh.
 struct Triangle {
-	Vec3f normal;
-	Vec3f v1;
-	Vec3f v2;
-	Vec3f v3;
+  Vec3f normal;
+  Vec3f v1;
+  Vec3f v2;
+  Vec3f v3;
 };
 
 // Represents the entire STL mesh.
 struct STLMesh {
-	std::string name;
-	std::vector<Triangle> triangles;
+  std::string name;
+  std::vector<Triangle> triangles;
 };
 
 // Represents an axis-aligned bounding box.
 struct BoundingBox {
-	Vec3f min = {std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
-							 std::numeric_limits<float>::max()};
-	Vec3f max = {std::numeric_limits<float>::lowest(),
-							 std::numeric_limits<float>::lowest(),
-							 std::numeric_limits<float>::lowest()};
+  Vec3f min = {std::numeric_limits<float>::max(),
+               std::numeric_limits<float>::max(),
+               std::numeric_limits<float>::max()};
+  Vec3f max = {std::numeric_limits<float>::lowest(),
+               std::numeric_limits<float>::lowest(),
+               std::numeric_limits<float>::lowest()};
 };
 
-// Function to calculate the bounding box of an STL mesh.
 BoundingBox calculateBoundingBox(const STLMesh &mesh) {
-	BoundingBox bbox;
-	if (mesh.triangles.empty()) {
-		return bbox;
-	}
+  BoundingBox bbox;
+  if (mesh.triangles.empty()) {
+    return bbox;
+  }
 
-	auto update_minmax = [&](const Vec3f &v) {
-		bbox.min.x = std::min(bbox.min.x, v.x);
-		bbox.min.y = std::min(bbox.min.y, v.y);
-		bbox.min.z = std::min(bbox.min.z, v.z);
-		bbox.max.x = std::max(bbox.max.x, v.x);
-		bbox.max.y = std::max(bbox.max.y, v.y);
-		bbox.max.z = std::max(bbox.max.z, v.z);
-	};
+  auto update_minmax = [&](const Vec3f &v) {
+    bbox.min.x = std::min(bbox.min.x, v.x);
+    bbox.min.y = std::min(bbox.min.y, v.y);
+    bbox.min.z = std::min(bbox.min.z, v.z);
+    bbox.max.x = std::max(bbox.max.x, v.x);
+    bbox.max.y = std::max(bbox.max.y, v.y);
+    bbox.max.z = std::max(bbox.max.z, v.z);
+  };
 
-	for (const auto &tri : mesh.triangles) {
-		update_minmax(tri.v1);
-		update_minmax(tri.v2);
-		update_minmax(tri.v3);
-	}
-	return bbox;
+  for (const auto &tri : mesh.triangles) {
+    update_minmax(tri.v1);
+    update_minmax(tri.v2);
+    update_minmax(tri.v3);
+  }
+  return bbox;
 }
 
-// Represents a 4x4 transformation matrix.
 struct Matrix4x4 {
-	float m[4][4];
+  float m[4][4];
 
-	Matrix4x4() {
-		// Initialize as identity matrix
-		for (int i = 0; i < 4; ++i) {
-			for (int j = 0; j < 4; ++j) {
-				m[i][j] = (i == j) ? 1.0f : 0.0f;
-			}
-		}
-	}
+  Matrix4x4() {
+    for (int i = 0; i < 4; ++i) {
+      for (int j = 0; j < 4; ++j) {
+        m[i][j] = (i == j) ? 1.0f : 0.0f;
+      }
+    }
+  }
 
-	// Matrix multiplication
-	Matrix4x4 operator*(const Matrix4x4 &other) const {
-		Matrix4x4 result;
-		for (int i = 0; i < 4; ++i) {
-			for (int j = 0; j < 4; ++j) {
-				result.m[i][j] = 0.0f;
-				for (int k = 0; k < 4; ++k) {
-					result.m[i][j] += m[i][k] * other.m[k][j];
-				}
-			}
-		}
-		return result;
-	}
+  // Matrix multiplication
+  Matrix4x4 operator*(const Matrix4x4 &other) const {
+    Matrix4x4 result;
+    for (int i = 0; i < 4; ++i) {
+      for (int j = 0; j < 4; ++j) {
+        result.m[i][j] = 0.0f;
+        for (int k = 0; k < 4; ++k) {
+          result.m[i][j] += m[i][k] * other.m[k][j];
+        }
+      }
+    }
+    return result;
+  }
 
-	// Transform a Vec3f (assuming w=1)
-	Vec3f operator*(const Vec3f &v) const {
-		Vec3f result;
-		result.x = m[0][0] * v.x + m[0][1] * v.y + m[0][2] * v.z + m[0][3];
-		result.y = m[1][0] * v.x + m[1][1] * v.y + m[1][2] * v.z + m[1][3];
-		result.z = m[2][0] * v.x + m[2][1] * v.y + m[2][2] * v.z + m[2][3];
-		float w = m[3][0] * v.x + m[3][1] * v.y + m[3][2] * v.z + m[3][3];
-		if (w != 0.0f &&
-				w != 1.0f) { // Normalize if w is not 1 (e.g. perspective projection)
-			result.x /= w;
-			result.y /= w;
-			result.z /= w;
-		}
-		return result;
-	}
+  // Transform a Vec3f (assuming w=1)
+  Vec3f operator*(const Vec3f &v) const {
+    Vec3f result;
+    result.x = m[0][0] * v.x + m[0][1] * v.y + m[0][2] * v.z + m[0][3];
+    result.y = m[1][0] * v.x + m[1][1] * v.y + m[1][2] * v.z + m[1][3];
+    result.z = m[2][0] * v.x + m[2][1] * v.y + m[2][2] * v.z + m[2][3];
+    float w = m[3][0] * v.x + m[3][1] * v.y + m[3][2] * v.z + m[3][3];
+    // Normalize if w is not 1 (e.g. perspective projection)
+    if (w != 0.0f && w != 1.0f) {
+      result.x /= w;
+      result.y /= w;
+      result.z /= w;
+    }
+    return result;
+  }
 };
 
-// Helper function to create a translation matrix
 Matrix4x4 makeTranslationMatrix(float x, float y, float z) {
-	Matrix4x4 mat;
-	mat.m[0][3] = x;
-	mat.m[1][3] = y;
-	mat.m[2][3] = z;
-	return mat;
+  Matrix4x4 mat;
+  mat.m[0][3] = x;
+  mat.m[1][3] = y;
+  mat.m[2][3] = z;
+  return mat;
 }
 
-// Helper function to create a scaling matrix
 Matrix4x4 makeScalingMatrix(float x, float y, float z) {
-	Matrix4x4 mat;
-	mat.m[0][0] = x;
-	mat.m[1][1] = y;
-	mat.m[2][2] = z;
-	return mat;
+  Matrix4x4 mat;
+  mat.m[0][0] = x;
+  mat.m[1][1] = y;
+  mat.m[2][2] = z;
+  return mat;
 }
 
-// Helper function to create a rotation matrix around X axis (radians)
 Matrix4x4 makeRotationXMatrix(float angle_rad) {
-	Matrix4x4 mat;
-	float c = std::cos(angle_rad);
-	float s = std::sin(angle_rad);
-	mat.m[1][1] = c;
-	mat.m[1][2] = -s;
-	mat.m[2][1] = s;
-	mat.m[2][2] = c;
-	return mat;
+  Matrix4x4 mat;
+  float c = std::cos(angle_rad);
+  float s = std::sin(angle_rad);
+  mat.m[1][1] = c;
+  mat.m[1][2] = -s;
+  mat.m[2][1] = s;
+  mat.m[2][2] = c;
+  return mat;
 }
 
-// Helper function to create a rotation matrix around Y axis (radians)
 Matrix4x4 makeRotationYMatrix(float angle_rad) {
-	Matrix4x4 mat;
-	float c = std::cos(angle_rad);
-	float s = std::sin(angle_rad);
-	mat.m[0][0] = c;
-	mat.m[0][2] = s;
-	mat.m[2][0] = -s;
-	mat.m[2][2] = c;
-	return mat;
+  Matrix4x4 mat;
+  float c = std::cos(angle_rad);
+  float s = std::sin(angle_rad);
+  mat.m[0][0] = c;
+  mat.m[0][2] = s;
+  mat.m[2][0] = -s;
+  mat.m[2][2] = c;
+  return mat;
 }
 
-// Helper function to create a rotation matrix around Z axis (radians)
 Matrix4x4 makeRotationZMatrix(float angle_rad) {
-	Matrix4x4 mat;
-	float c = std::cos(angle_rad);
-	float s = std::sin(angle_rad);
-	mat.m[0][0] = c;
-	mat.m[0][1] = -s;
-	mat.m[1][0] = s;
-	mat.m[1][1] = c;
-	return mat;
+  Matrix4x4 mat;
+  float c = std::cos(angle_rad);
+  float s = std::sin(angle_rad);
+  mat.m[0][0] = c;
+  mat.m[0][1] = -s;
+  mat.m[1][0] = s;
+  mat.m[1][1] = c;
+  return mat;
 }
 
 char characterRamp(float dp) {
-	if (dp > 0.8)
-		return '@';
-	if (dp > 0.6)
-		return '#';
-	if (dp > 0.4)
-		return '%';
-	if (dp > 0.2)
-		return '*';
-	if (dp > 0.0)
-		return '+';
-	if (dp > -0.2)
-		return ';';
-	if (dp > -0.5)
-		return ':';
-	if (dp > -0.8)
-		return ',';
-	return '.';
+  if (dp > 0.8)
+    return '@';
+  if (dp > 0.6)
+    return '#';
+  if (dp > 0.4)
+    return '%';
+  if (dp > 0.2)
+    return '*';
+  if (dp > 0.0)
+    return '+';
+  if (dp > -0.2)
+    return ';';
+  if (dp > -0.5)
+    return ':';
+  if (dp > -0.8)
+    return ',';
+  return '.';
 }
 
-// Function to normalize the mesh to a unit cube (or similar)
+// Normalize the mesh to a unit cube
 void normalizeMesh(STLMesh &mesh, const BoundingBox &bbox) {
-	if (mesh.triangles.empty()) {
-		return;
-	}
+  if (mesh.triangles.empty()) {
+    return;
+  }
 
-	Vec3f center = {(bbox.min.x + bbox.max.x) / 2.0f, (bbox.min.y + bbox.max.y) / 2.0f,
-									(bbox.min.z + bbox.max.z) / 2.0f};
+  Vec3f center = {(bbox.min.x + bbox.max.x) / 2.0f,
+                  (bbox.min.y + bbox.max.y) / 2.0f,
+                  (bbox.min.z + bbox.max.z) / 2.0f};
 
-	Vec3f size = {bbox.max.x - bbox.min.x, bbox.max.y - bbox.min.y,
-								bbox.max.z - bbox.min.z};
+  Vec3f size = {bbox.max.x - bbox.min.x, bbox.max.y - bbox.min.y,
+                bbox.max.z - bbox.min.z};
 
-	float max_dim = std::max({size.x, size.y, size.z});
-	if (max_dim == 0.0f)
-		max_dim = 1.0f; // Avoid division by zero for single point objects
+  float max_dim = std::max({size.x, size.y, size.z});
+  // Avoid division by zero for single point objects
+  if (max_dim == 0.0f)
+    max_dim = 1.0f;
 
-	// Scale to fit within approx [-1, 1] range, and translate to origin
-	Matrix4x4 transform_matrix =
-			makeScalingMatrix(2.0f / max_dim, 2.0f / max_dim, 2.0f / max_dim) *
-			makeTranslationMatrix(-center.x, -center.y, -center.z);
+  // Scale to fit within approx [-1, 1] range, and translate to origin
+  Matrix4x4 transform_matrix =
+      makeScalingMatrix(2.0f / max_dim, 2.0f / max_dim, 2.0f / max_dim) *
+      makeTranslationMatrix(-center.x, -center.y, -center.z);
 
-	for (auto &tri : mesh.triangles) {
-		tri.v1 = transform_matrix * tri.v1;
-		tri.v2 = transform_matrix * tri.v2;
-		tri.v3 = transform_matrix * tri.v3;
-	}
+  for (auto &tri : mesh.triangles) {
+    tri.v1 = transform_matrix * tri.v1;
+    tri.v2 = transform_matrix * tri.v2;
+    tri.v3 = transform_matrix * tri.v3;
+  }
 }
 
-// Renders the mesh as a shaded object to the terminal using ASCII characters or colors.
+void renderMeshToTerminal(const STLMesh &mesh,
+                          std::ostream &output_stream = std::cout,
+                          int custom_width = 0, int custom_height = 0) {
 
-void renderMeshToTerminal(const STLMesh &mesh, std::ostream &output_stream = std::cout,
-													int custom_width = 0, int custom_height = 0) {
+  // Get terminal dimensions or use custom dimensions
+  int term_width, term_height;
 
-	// Get terminal dimensions or use custom dimensions
-	int term_width, term_height;
+  if (custom_width > 0 && custom_height > 0) {
+    // Use custom dimensions for file output
+    term_width = custom_width;
+    term_height = custom_height;
+    if (g_verbose) {
+      std::cout << "Using custom dimensions: " << custom_width << "x"
+                << custom_height << std::endl;
+    }
+  } else {
+    // Use terminal dimensions
+    winsize ws;
+    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1) {
+      ws.ws_col = 80;
+      ws.ws_row = 40;
+      if (g_verbose) {
+        std::cerr
+            << "Warning: Could not get terminal size. Defaulting to 80x40."
+            << std::endl;
+      }
+    }
+    term_width = ws.ws_col;
+    // Leave some lines for prompt
+    term_height = ws.ws_row - 2;
+  }
 
-	if (custom_width > 0 && custom_height > 0) {
-		// Use custom dimensions for file output
-		term_width = custom_width;
-		term_height = custom_height;
-		if (g_verbose) {
-			std::cout << "Using custom dimensions: " << custom_width << "x" << custom_height
-								<< std::endl;
-		}
-	} else {
-		// Use terminal dimensions
-		winsize ws;
-		if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1) {
-			ws.ws_col = 80;
-			ws.ws_row = 40;
-			if (g_verbose) {
-				std::cerr << "Warning: Could not get terminal size. Defaulting to 80x40."
-									<< std::endl;
-			}
-		}
-		term_width = ws.ws_col;
-		term_height = ws.ws_row - 2; // Leave some lines for prompt
-	}
+  // Ensure minimum size for rendering
+  if (term_width < 10 || term_height < 10) {
+    if (g_verbose) {
+      std::cerr << "Terminal too small to render." << std::endl;
+    }
 
-	// Ensure minimum size for rendering
-	if (term_width < 10 || term_height < 10) {
-		if (g_verbose) {
-			std::cerr << "Terminal too small to render." << std::endl;
-		}
+    return;
+  }
 
-		return;
-	}
+  // Create character buffer and Z-buffer
+  std::vector<std::string> char_buffer(term_height,
+                                       std::string(term_width, ' '));
+  std::vector<std::vector<int>> color_buffer(term_height,
+                                             std::vector<int>(term_width, -1));
+  std::vector<std::vector<float>> z_buffer(
+      term_height,
+      std::vector<float>(term_width, std::numeric_limits<float>::max()));
 
-	// Create character buffer and Z-buffer
-	std::vector<std::string> char_buffer(term_height, std::string(term_width, ' '));
-	std::vector<std::vector<int>> color_buffer(
-			term_height, std::vector<int>(term_width, -1)); // -1 indicates no color
-	std::vector<std::vector<float>> z_buffer(
-			term_height, std::vector<float>(term_width, std::numeric_limits<float>::max()));
+  // Define camera/view transformation
+  const float PI = std::acos(-1.0f);
+  Matrix4x4 view_matrix = makeRotationXMatrix(g_cam_rot_x_deg * PI / 180.0f) *
+                          makeRotationYMatrix(g_cam_rot_y_deg * PI / 180.0f) *
+                          makeRotationZMatrix(g_cam_rot_z_deg * PI / 180.0f);
 
-	// Define camera/view transformation
-	const float PI = std::acos(-1.0f);
-	Matrix4x4 view_matrix = makeRotationXMatrix(g_cam_rot_x_deg * PI / 180.0f) *
-													makeRotationYMatrix(g_cam_rot_y_deg * PI / 180.0f) *
-													makeRotationZMatrix(g_cam_rot_z_deg * PI / 180.0f);
+  // Simple fixed light source
+  Vec3f light_dir(0.0f, 0.5f, -1.0f);
 
-	// Simple fixed light source
-	Vec3f light_dir(0.0f, 0.5f, -1.0f);
+  // Normalize light direction
+  float light_mag = std::sqrt(light_dir.dot(light_dir));
+  light_dir = light_dir * (1.0f / light_mag);
 
-	// Normalize light direction
-	float light_mag = std::sqrt(light_dir.dot(light_dir));
-	light_dir = light_dir * (1.0f / light_mag);
+  // Character aspect ratio (width / height).  Common for terminals is 0.5
+  // (half-width chars).
+  const float CHAR_ASPECT_RATIO = 0.5f;
 
-	// Character aspect ratio (width / height). Common for terminals is 0.5 (half-width
-	// chars).
-	const float CHAR_ASPECT_RATIO = 0.5f;
+  // Calculate uniform scale to fit model (normalized to [-1,1]) into terminal
+  // maintaining aspect ratio
+  float scale_x_factor = (float)term_width / 2.0f;
+  float scale_y_factor = (float)term_height / 2.0f;
 
-	// Calculate uniform scale to fit model (normalized to [-1,1]) into terminal
-	// maintaining aspect ratio
+  // Adjust scale_x_factor by CHAR_ASPECT_RATIO to make X units visually match Y
+  // units
+  scale_x_factor /= CHAR_ASPECT_RATIO;
 
-	float scale_x_factor = (float)term_width / 2.0f;	// Map [-1,1] to [0, term_width]
-	float scale_y_factor = (float)term_height / 2.0f; // Map [-1,1] to [0, term_height]
+  // Use the smaller of the two scale factors to ensure the model fits without
+  // distortion
+  float uniform_scale = std::min(scale_x_factor, scale_y_factor);
 
-	// Adjust scale_x_factor by CHAR_ASPECT_RATIO to make X units visually match Y units
-	scale_x_factor /= CHAR_ASPECT_RATIO;
+  // Grayscale color ramp for 256-color terminals
+  const int COLOR_MIN = 232;
+  const int COLOR_MAX = 255;
 
-	// Use the smaller of the two scale factors to ensure the model fits without
-	// distortion
+  const int COLOR_RANGE = COLOR_MAX - COLOR_MIN;
 
-	float uniform_scale = std::min(scale_x_factor, scale_y_factor);
+  for (const auto &tri : mesh.triangles) {
+    Vec3f v1_view = view_matrix * tri.v1;
+    Vec3f v2_view = view_matrix * tri.v2;
+    Vec3f v3_view = view_matrix * tri.v3;
 
-	// Grayscale color ramp for 256-color terminals (codes 232-255)
+    Vec3f normal_view = view_matrix * tri.normal;
 
-	const int COLOR_MIN = 232; // Darkest gray (almost black)
-	const int COLOR_MAX = 255; // Brightest white
-	const int COLOR_RANGE = COLOR_MAX - COLOR_MIN;
-	for (const auto &tri : mesh.triangles) {
-		Vec3f v1_view = view_matrix * tri.v1;
-		Vec3f v2_view = view_matrix * tri.v2;
-		Vec3f v3_view = view_matrix * tri.v3;
+    if (normal_view.dot(v1_view) < 0) {
+      // Simple back-face culling (could be refined)
+      continue;
+    }
 
-		Vec3f normal_view = view_matrix * tri.normal;
+    // Dot product for shading
+    float dp = normal_view.dot(light_dir);
+    // Use character ramp for more detail
+    char current_char = characterRamp(dp);
 
-		if (normal_view.dot(v1_view) < 0) {
-			// Simple back-face culling (could be refined)
-			continue;
-		}
+    // -1 means no specific color
+    int current_color = -1;
 
-		// Dot product for shading
-		float dp = normal_view.dot(light_dir);
-		// Use character ramp for more detail
-		char current_char = characterRamp(dp);
+    if (g_enable_color) {
+      // Map dp from [-1, 1] to [COLOR_MIN, COLOR_MAX]
+      current_color =
+          static_cast<int>(((dp + 1.0f) / 2.0f) * COLOR_RANGE + COLOR_MIN);
+      current_color = std::clamp(current_color, COLOR_MIN, COLOR_MAX);
+    }
 
-		int current_color = -1; // -1 means no specific color
+    auto to_screen = [&](const Vec3f &v) {
+      // Apply uniform scale and translate to center of terminal
+      // X-coordinates need to be adjusted by CHAR_ASPECT_RATIO
+      int screen_x = static_cast<int>(
+          (v.x * uniform_scale / CHAR_ASPECT_RATIO) + (term_width / 2.0f));
+      int screen_y =
+          static_cast<int>((-v.y * uniform_scale) + (term_height / 2.0f));
+      return Vec3f((float)screen_x, (float)screen_y, v.z);
+    };
 
-		if (g_enable_color) {
-			// Map dp from [-1, 1] to [COLOR_MIN, COLOR_MAX]
-			current_color = static_cast<int>(((dp + 1.0f) / 2.0f) * COLOR_RANGE + COLOR_MIN);
-			// Ensure it's within bounds
-			current_color = std::clamp(current_color, COLOR_MIN, COLOR_MAX);
-		}
+    Vec3f p1 = to_screen(v1_view);
+    Vec3f p2 = to_screen(v2_view);
+    Vec3f p3 = to_screen(v3_view);
 
-		auto to_screen = [&](const Vec3f &v) {
-			// Apply uniform scale and translate to center of terminal
-			// X-coordinates need to be adjusted by CHAR_ASPECT_RATIO
+    int min_x = std::max(0, static_cast<int>(std::min({p1.x, p2.x, p3.x})));
+    int max_x =
+        std::min(term_width - 1,
+                 static_cast<int>(std::ceil(std::max({p1.x, p2.x, p3.x}))));
 
-			int screen_x = static_cast<int>((v.x * uniform_scale / CHAR_ASPECT_RATIO) +
-																			(term_width / 2.0f));
-			int screen_y = static_cast<int>((-v.y * uniform_scale) + (term_height / 2.0f));
-			return Vec3f((float)screen_x, (float)screen_y, v.z);
-		};
+    int min_y = std::max(0, static_cast<int>(std::min({p1.y, p2.y, p3.y})));
+    int max_y =
+        std::min(term_height - 1,
+                 static_cast<int>(std::ceil(std::max({p1.y, p2.y, p3.y}))));
 
-		Vec3f p1 = to_screen(v1_view);
-		Vec3f p2 = to_screen(v2_view);
-		Vec3f p3 = to_screen(v3_view);
+    float area = (p2.y - p3.y) * (p1.x - p3.x) + (p3.x - p2.x) * (p1.y - p3.y);
 
-		int min_x = std::max(0, static_cast<int>(std::min({p1.x, p2.x, p3.x})));
-		int max_x = std::min(term_width - 1,
-												 static_cast<int>(std::ceil(std::max({p1.x, p2.x, p3.x}))));
+    if (std::abs(area) < std::numeric_limits<float>::epsilon()) {
+      continue;
+    }
 
-		int min_y = std::max(0, static_cast<int>(std::min({p1.y, p2.y, p3.y})));
-		int max_y = std::min(term_height - 1,
-												 static_cast<int>(std::ceil(std::max({p1.y, p2.y, p3.y}))));
+    for (int y = min_y; y <= max_y; ++y) {
+      for (int x = min_x; x <= max_x; ++x) {
+        float w1 =
+            ((p2.y - p3.y) * (x - p3.x) + (p3.x - p2.x) * (y - p3.y)) / area;
+        float w2 =
+            ((p3.y - p1.y) * (x - p1.x) + (p1.x - p3.x) * (y - p1.y)) / area;
+        float w3 = 1.0f - w1 - w2;
 
-		float area = (p2.y - p3.y) * (p1.x - p3.x) + (p3.x - p2.x) * (p1.y - p3.y);
+        if (w1 >= 0 && w2 >= 0 && w3 >= 0) {
+          float z = w1 * p1.z + w2 * p2.z + w3 * p3.z;
+          if (x >= 0 && x < term_width && y >= 0 && y < term_height &&
+              z < z_buffer[y][x]) {
+            z_buffer[y][x] = z;
+            char_buffer[y][x] = current_char;
+            color_buffer[y][x] = current_color;
+          }
+        }
+      }
+    }
+  }
 
-		if (std::abs(area) < std::numeric_limits<float>::epsilon()) {
-			continue; // Skip degenerate triangles
-		}
+  // Print the buffer
+  // ANSI escape code for resetting color
+  const std::string RESET_COLOR = "\033[0m";
+  for (int y = 0; y < term_height; ++y) {
+    std::string line_to_print;
+    int current_print_color = -1;
 
-		for (int y = min_y; y <= max_y; ++y) {
-			for (int x = min_x; x <= max_x; ++x) {
-				float w1 = ((p2.y - p3.y) * (x - p3.x) + (p3.x - p2.x) * (y - p3.y)) / area;
-				float w2 = ((p3.y - p1.y) * (x - p1.x) + (p1.x - p3.x) * (y - p1.y)) / area;
-				float w3 = 1.0f - w1 - w2;
+    for (int x = 0; x < term_width; ++x) {
+      if (color_buffer[y][x] != current_print_color) {
+        if (current_print_color != -1) {
+          // If there was a color, reset it
+          line_to_print += RESET_COLOR;
+        }
 
-				if (w1 >= 0 && w2 >= 0 && w3 >= 0) {
-					float z = w1 * p1.z + w2 * p2.z + w3 * p3.z;
-					if (x >= 0 && x < term_width && y >= 0 && y < term_height &&
-							z < z_buffer[y][x]) {
-						z_buffer[y][x] = z;
-						char_buffer[y][x] = current_char;
-						color_buffer[y][x] = current_color;
-					}
-				}
-			}
-		}
-	}
+        // If new color, apply it
+        if (color_buffer[y][x] != -1) {
+          line_to_print +=
+              "\033[38;5;" + std::to_string(color_buffer[y][x]) + "m";
+        }
 
-	// Print the buffer
-	// ANSI escape code for resetting color
-	const std::string RESET_COLOR = "\033[0m";
-	for (int y = 0; y < term_height; ++y) {
-		std::string line_to_print;
-		int current_print_color = -1;
+        current_print_color = color_buffer[y][x];
+      }
+      line_to_print += char_buffer[y][x];
+    }
 
-		for (int x = 0; x < term_width; ++x) {
-			if (color_buffer[y][x] != current_print_color) {
-				if (current_print_color != -1) {
-					// If there was a color, reset it
-					line_to_print += RESET_COLOR;
-				}
+    if (current_print_color != -1) {
+      // Reset color at end of line if needed
+      line_to_print += RESET_COLOR;
+    }
 
-				if (color_buffer[y][x] != -1) {
-					// If new color, apply it
-					line_to_print += "\033[38;5;" + std::to_string(color_buffer[y][x]) + "m";
-				}
+    output_stream << line_to_print << '\n';
+  }
 
-				current_print_color = color_buffer[y][x];
-			}
-			line_to_print += char_buffer[y][x];
-		}
-
-		if (current_print_color != -1) {
-			// Reset color at end of line if needed
-			line_to_print += RESET_COLOR;
-		}
-
-		output_stream << line_to_print << '\n';
-	}
-
-	if (g_verbose) {
-		std::cout << "\nRendered " << mesh.triangles.size() << " triangles.\n" << std::endl;
-	}
+  if (g_verbose) {
+    std::cout << "\nRendered " << mesh.triangles.size() << " triangles.\n"
+              << std::endl;
+  }
 }
 
-// Reads a binary STL file.
-bool readBinary(std::ifstream &file, STLMesh &mesh, uint32_t num_triangles_expected) {
-	mesh.triangles.reserve(num_triangles_expected);
+bool readBinary(std::ifstream &file, STLMesh &mesh,
+                uint32_t num_triangles_expected) {
+  mesh.triangles.reserve(num_triangles_expected);
 
-	for (uint32_t i = 0; i < num_triangles_expected; ++i) {
-		Triangle tri;
-		file.read(reinterpret_cast<char *>(&tri.normal), sizeof(Vec3f));
-		file.read(reinterpret_cast<char *>(&tri.v1), sizeof(Vec3f));
-		file.read(reinterpret_cast<char *>(&tri.v2), sizeof(Vec3f));
-		file.read(reinterpret_cast<char *>(&tri.v3), sizeof(Vec3f));
+  for (uint32_t i = 0; i < num_triangles_expected; ++i) {
+    Triangle tri;
+    file.read(reinterpret_cast<char *>(&tri.normal), sizeof(Vec3f));
+    file.read(reinterpret_cast<char *>(&tri.v1), sizeof(Vec3f));
+    file.read(reinterpret_cast<char *>(&tri.v2), sizeof(Vec3f));
+    file.read(reinterpret_cast<char *>(&tri.v3), sizeof(Vec3f));
 
-		uint16_t attribute_byte_count;
-		file.read(reinterpret_cast<char *>(&attribute_byte_count),
-							sizeof(attribute_byte_count));
+    uint16_t attribute_byte_count;
+    file.read(reinterpret_cast<char *>(&attribute_byte_count),
+              sizeof(attribute_byte_count));
 
-		if (!file)
-			return false;
-		mesh.triangles.push_back(tri);
-	}
-	return true;
+    if (!file)
+      return false;
+    mesh.triangles.push_back(tri);
+  }
+  return true;
 }
 
-// Reads an ASCII STL file.
 bool readAscii(std::ifstream &file, STLMesh &mesh) {
-	std::string line, keyword;
+  std::string line, keyword;
 
-	std::getline(file, line);
-	std::stringstream ss(line);
-	ss >> keyword >> mesh.name;
+  std::getline(file, line);
+  std::stringstream ss(line);
+  ss >> keyword >> mesh.name;
 
-	while (std::getline(file, line)) {
-		std::stringstream line_ss(line);
-		line_ss >> keyword;
-		if (keyword == "endsolid")
-			break;
-		if (keyword == "facet") {
-			Triangle tri;
-			line_ss >> keyword >> tri.normal.x >> tri.normal.y >> tri.normal.z;
-			std::getline(file, line); // outer loop
-			std::getline(file, line); // vertex 1
-			std::stringstream(line) >> keyword >> tri.v1.x >> tri.v1.y >> tri.v1.z;
-			std::getline(file, line); // vertex 2
-			std::stringstream(line) >> keyword >> tri.v2.x >> tri.v2.y >> tri.v2.z;
-			std::getline(file, line); // vertex 3
-			std::stringstream(line) >> keyword >> tri.v3.x >> tri.v3.y >> tri.v3.z;
-			std::getline(file, line); // endloop
-			std::getline(file, line); // endfacet
-			mesh.triangles.push_back(tri);
-		}
-	}
-	return true;
+  while (std::getline(file, line)) {
+    std::stringstream line_ss(line);
+    line_ss >> keyword;
+    if (keyword == "endsolid")
+      break;
+    if (keyword == "facet") {
+      Triangle tri;
+      line_ss >> keyword >> tri.normal.x >> tri.normal.y >> tri.normal.z;
+      std::getline(file, line); // outer loop
+      std::getline(file, line); // vertex 1
+      std::stringstream(line) >> keyword >> tri.v1.x >> tri.v1.y >> tri.v1.z;
+      std::getline(file, line); // vertex 2
+      std::stringstream(line) >> keyword >> tri.v2.x >> tri.v2.y >> tri.v2.z;
+      std::getline(file, line); // vertex 3
+      std::stringstream(line) >> keyword >> tri.v3.x >> tri.v3.y >> tri.v3.z;
+      std::getline(file, line); // endloop
+      std::getline(file, line); // endfacet
+      mesh.triangles.push_back(tri);
+    }
+  }
+  return true;
 }
 
 bool loadStlFile(const std::string &filename, STLMesh &mesh) {
-	std::ifstream file(filename, std::ios::binary);
-	if (!file.is_open()) {
-		std::cerr << "Error: Could not open file " << filename << std::endl;
-		return false;
-	}
+  std::ifstream file(filename, std::ios::binary);
+  if (!file.is_open()) {
+    std::cerr << "Error: Could not open file " << filename << std::endl;
+    return false;
+  }
 
-	// --- Attempt binary detection ---
-	// Read header (80 bytes)
-	char header[80];
-	file.read(header, 80);
-	if (!file) {
-		if (g_verbose)
-			std::cerr << "Error: Could not read 80-byte header for detection." << std::endl;
-		return false;
-	}
+  // Attempt binary detection
+  // Read header (80 bytes)
+  char header[80];
+  file.read(header, 80);
+  if (!file) {
+    if (g_verbose)
+      std::cerr << "Error: Could not read 80-byte header for detection."
+                << std::endl;
+    return false;
+  }
 
-	// Read number of triangles (4 bytes)
-	uint32_t num_triangles_binary;
-	file.read(reinterpret_cast<char *>(&num_triangles_binary),
-						sizeof(num_triangles_binary));
-	if (!file) {
-		if (g_verbose)
-			std::cerr << "Error: Could not read number of triangles for detection."
-								<< std::endl;
-		return false;
-	}
+  // Read number of triangles (4 bytes)
+  uint32_t num_triangles_binary;
+  file.read(reinterpret_cast<char *>(&num_triangles_binary),
+            sizeof(num_triangles_binary));
+  if (!file) {
+    if (g_verbose)
+      std::cerr << "Error: Could not read number of triangles for detection."
+                << std::endl;
+    return false;
+  }
 
-	// Get actual file size
-	file.seekg(0, std::ios::end);
-	std::streampos file_size_pos = file.tellg();
-	// Reset file pointer
-	file.seekg(0, std::ios::beg);
+  // Get actual file size
+  file.seekg(0, std::ios::end);
+  std::streampos file_size_pos = file.tellg();
+  // Reset file pointer
+  file.seekg(0, std::ios::beg);
 
-	// Calculate expected binary size
-	// 80 bytes (header) + 4 bytes (num_triangles) + num_triangles * 50 bytes (per
-	// triangle)
-	uint64_t expected_binary_size = 80ULL + 4ULL + (uint64_t)num_triangles_binary * 50ULL;
+  // Calculate expected binary size
+  // 80 bytes (header) + 4 bytes (num_triangles) + num_triangles * 50 bytes (per
+  // triangle)
+  uint64_t expected_binary_size =
+      80ULL + 4ULL + (uint64_t)num_triangles_binary * 50ULL;
 
-	if (static_cast<uint64_t>(file_size_pos) == expected_binary_size) {
-		if (g_verbose)
-			std::cout << "Detected Binary STL file by size match." << std::endl;
-		file.seekg(84, std::ios::beg); // Position after header and triangle count
-		return readBinary(file, mesh, num_triangles_binary);
-	}
+  if (static_cast<uint64_t>(file_size_pos) == expected_binary_size) {
+    if (g_verbose)
+      std::cout << "Detected Binary STL file by size match." << std::endl;
+    file.seekg(84, std::ios::beg); // Position after header and triangle count
+    return readBinary(file, mesh, num_triangles_binary);
+  }
 
-	// --- Fallback to ASCII detection if not binary ---
-	file.seekg(0, std::ios::beg); // Rewind to check for "solid" keyword
-	char solid_check[6] = {0};
-	file.read(solid_check, 5);
-	solid_check[5] = '\0';
+  // Fallback to ASCII detection if not binary
+  // Rewind to check for "solid" keyword
+  file.seekg(0, std::ios::beg);
+  char solid_check[6] = {0};
+  file.read(solid_check, 5);
+  solid_check[5] = '\0';
 
-	if (std::string(solid_check) == "solid") {
-		if (g_verbose)
-			std::cout << "Detected ASCII STL file by 'solid' keyword." << std::endl;
-		file.seekg(0, std::ios::beg); // Rewind to start of file for ASCII parsing
-		return readAscii(file, mesh);
-	}
+  if (std::string(solid_check) == "solid") {
+    if (g_verbose)
+      std::cout << "Detected ASCII STL file by 'solid' keyword." << std::endl;
+    file.seekg(0, std::ios::beg); // Rewind to start of file for ASCII parsing
+    return readAscii(file, mesh);
+  }
 
-	std::cerr << "Error: Unknown or unsupported STL file format for '" << filename << "'"
-						<< std::endl;
-	return false;
+  std::cerr << "Error: Unknown or unsupported STL file format for '" << filename
+            << "'" << std::endl;
+  return false;
 }
 
-// Function to run the interactive mode
 void runInteractiveMode(STLMesh &mesh) {
-	// Save original terminal settings
-	struct termios old_tio, new_tio;
-	tcgetattr(STDIN_FILENO, &old_tio);
-	new_tio = old_tio;
+  // Save original terminal settings
+  struct termios old_tio, new_tio;
+  tcgetattr(STDIN_FILENO, &old_tio);
+  new_tio = old_tio;
 
-	// Set new terminal settings for raw mode
-	// ICANON disables canonical mode (line buffering)
-	// ECHO disables echoing typed characters
-	// VMIN=0, VTIME=0 makes read() non-blocking
-	new_tio.c_lflag &= (~ICANON & ~ECHO);
-	new_tio.c_cc[VMIN] = 0;
-	new_tio.c_cc[VTIME] = 0;
-	tcsetattr(STDIN_FILENO, TCSANOW, &new_tio);
+  // Set new terminal settings for raw mode
+  // ICANON disables canonical mode (line buffering)
+  // ECHO disables echoing typed characters
+  // VMIN=0, VTIME=0 makes read() non-blocking
+  new_tio.c_lflag &= (~ICANON & ~ECHO);
+  new_tio.c_cc[VMIN] = 0;
+  new_tio.c_cc[VTIME] = 0;
+  tcsetattr(STDIN_FILENO, TCSANOW, &new_tio);
 
-	// Disable cursor blinking
-	std::cout << "\033[?25l";
+  // Disable cursor blinking
+  std::cout << "\033[?25l";
 
-	bool running = true;
-	while (running) {
-		// Clear screen and move cursor to home
-		std::cout << "\033[2J\033[H";
+  bool running = true;
+  while (running) {
+    // Clear screen and move cursor to home
+    std::cout << "\033[2J\033[H";
 
-		// Render the current frame
-		renderMeshToTerminal(mesh);
+    // Render the current frame
+    renderMeshToTerminal(mesh);
 
-		// --- Handle Input ---
-		char c;
-		int bytesRead = read(STDIN_FILENO, &c, 1);
-		if (bytesRead > 0) {
-			// Check for Arrow keys (multi-byte sequences: ESC [ A/B/C/D)
-			if (c == '\033') { // Escape sequence
-				char seq[3];
-				// Non-blocking read for subsequent bytes of sequence
-				if (read(STDIN_FILENO, &seq[0], 1) > 0 && read(STDIN_FILENO, &seq[1], 1) > 0) {
-					if (seq[0] == '[') {
-						switch (seq[1]) {
-						case 'A':
-							g_cam_rot_x_deg += g_interactive_speed;
-							break; // Up Arrow
-						case 'B':
-							g_cam_rot_x_deg -= g_interactive_speed;
-							break; // Down Arrow
-						case 'C':
-							g_cam_rot_z_deg += g_interactive_speed;
-							break; // Right Arrow
-						case 'D':
-							g_cam_rot_z_deg -= g_interactive_speed;
-							break; // Left Arrow
-						}
-					}
-				}
-			} else { // Single character input
-				switch (c) {
-				case 'q':
-					running = false;
-					break; // Quit
-				case 'w':
-				case 'k':
-					g_cam_rot_x_deg += g_interactive_speed;
-					break;
-				case 's':
-				case 'j':
-					g_cam_rot_x_deg -= g_interactive_speed;
-					break;
-				case 'a':
-				case 'h':
-					g_cam_rot_z_deg -= g_interactive_speed;
-					break;
-				case 'd':
-				case 'l':
-					g_cam_rot_z_deg += g_interactive_speed;
-					break;
-				case 'z': // Rotate around Z axis (roll counter-clockwise)
-					g_cam_rot_y_deg += g_interactive_speed;
-					break;
-				case 'x': // Rotate around Z axis (roll clockwise)
-					g_cam_rot_y_deg -= g_interactive_speed;
-					break;
-				case ' ': // Optionally add a space to reset view or pause
-					g_cam_rot_x_deg = DEFAULT_X;
-					g_cam_rot_y_deg = DEFAULT_Y;
-					g_cam_rot_z_deg = DEFAULT_Z;
-					break;
-					// For Esc key press (ASCII 27), 'c' will be '\033' which is handled above
-				}
-			}
-		}
-		// Small delay to control refresh rate
-		usleep(50 * 1000); // 50ms = 20 FPS
-	}
+    // Handle Input
+    char c;
+    int bytesRead = read(STDIN_FILENO, &c, 1);
+    if (bytesRead > 0) {
+      // Check for Arrow keys (multi-byte sequences: ESC [ A/B/C/D)
+      // Escape sequence
+      if (c == '\033') {
+        char seq[3];
+        // Non-blocking read for subsequent bytes of sequence
+        if (read(STDIN_FILENO, &seq[0], 1) > 0 &&
+            read(STDIN_FILENO, &seq[1], 1) > 0) {
+          if (seq[0] == '[') {
+            switch (seq[1]) {
+            case 'A': // Up Arrow
+              g_cam_rot_x_deg += g_interactive_speed;
+              break;
+            case 'B': // Down Arrow
+              g_cam_rot_x_deg -= g_interactive_speed;
+              break;
+            case 'C': // Right Arrow
+              g_cam_rot_z_deg += g_interactive_speed;
+              break;
+            case 'D': // Left Arrow
+              g_cam_rot_z_deg -= g_interactive_speed;
+              break;
+            }
+          }
+        } else {
+          // Escape key
+          running = false;
+        }
+      } else {
+        // Single character input
+        switch (c) {
+        case 'q':
+          running = false;
+          break; // Quit
+        case 'w':
+        case 'k':
+          g_cam_rot_x_deg += g_interactive_speed;
+          break;
+        case 's':
+        case 'j':
+          g_cam_rot_x_deg -= g_interactive_speed;
+          break;
+        case 'a':
+        case 'h':
+          g_cam_rot_z_deg -= g_interactive_speed;
+          break;
+        case 'd':
+        case 'l':
+          g_cam_rot_z_deg += g_interactive_speed;
+          break;
+        case 'z':
+          // Rotate around Z axis (roll counter-clockwise)
+          g_cam_rot_y_deg += g_interactive_speed;
+          break;
+        case 'x':
+          // Rotate around Z axis (roll clockwise)
+          g_cam_rot_y_deg -= g_interactive_speed;
+          break;
+        case ' ':
+          // Reset view
+          g_cam_rot_x_deg = DEFAULT_X;
+          g_cam_rot_y_deg = DEFAULT_Y;
+          g_cam_rot_z_deg = DEFAULT_Z;
+          break;
+        }
+      }
+    }
+    // Small delay to control refresh rate
+    // 50ms = 20 FPS
+    usleep(50 * 1000);
+  }
 
-	// Restore original terminal settings
-	tcsetattr(STDIN_FILENO, TCSANOW, &old_tio);
-	// Re-enable cursor blinking
-	std::cout << "\033[?25h";
+  // Restore original terminal settings
+  tcsetattr(STDIN_FILENO, TCSANOW, &old_tio);
+  // Re-enable cursor blinking
+  std::cout << "\033[?25h";
 }
 
 int main(int argc, char *argv[]) {
-	std::string filename;
-	for (int i = 1; i < argc; ++i) {
-		std::string arg = argv[i];
-		if (arg == "-v" || arg == "--verbose") {
-			g_verbose = true;
-		} else if (arg == "-c" || arg == "--color") {
-			g_enable_color = true;
-		} else if (arg == "-i" || arg == "--interactive") {
-			g_interactive_mode = true;
-		} else if (arg == "-rx") {
-			if (i + 1 < argc) {
-				g_cam_rot_x_deg = std::stof(argv[++i]);
-			}
-		} else if (arg == "-ry") {
-			if (i + 1 < argc) {
-				g_cam_rot_y_deg = std::stof(argv[++i]);
-			}
-		} else if (arg == "-rz") {
-			if (i + 1 < argc) {
-				g_cam_rot_z_deg = std::stof(argv[++i]);
-			}
-		} else if (arg == "-o") {
-			if (i + 1 < argc) {
-				g_output_filename = argv[++i];
-			}
-		} else if (arg == "-w") {
-			if (i + 1 < argc) {
-				g_output_width = std::stoi(argv[++i]);
-			}
-		} else if (arg == "-h") {
-			if (i + 1 < argc) {
-				g_output_height = std::stoi(argv[++i]);
-			}
-		} else {
-			filename = arg;
-		}
-	}
+  std::string filename;
+  for (int i = 1; i < argc; ++i) {
+    std::string arg = argv[i];
+    if (arg == "-v" || arg == "--verbose") {
+      g_verbose = true;
+    } else if (arg == "-c" || arg == "--color") {
+      g_enable_color = true;
+    } else if (arg == "-i" || arg == "--interactive") {
+      g_interactive_mode = true;
+    } else if (arg == "-rx") {
+      if (i + 1 < argc) {
+        g_cam_rot_x_deg = std::stof(argv[++i]);
+      }
+    } else if (arg == "-ry") {
+      if (i + 1 < argc) {
+        g_cam_rot_y_deg = std::stof(argv[++i]);
+      }
+    } else if (arg == "-rz") {
+      if (i + 1 < argc) {
+        g_cam_rot_z_deg = std::stof(argv[++i]);
+      }
+    } else if (arg == "-o") {
+      if (i + 1 < argc) {
+        g_output_filename = argv[++i];
+      }
+    } else if (arg == "-w") {
+      if (i + 1 < argc) {
+        g_output_width = std::stoi(argv[++i]);
+      }
+    } else if (arg == "-h") {
+      if (i + 1 < argc) {
+        g_output_height = std::stoi(argv[++i]);
+      }
+    } else {
+      filename = arg;
+    }
+  }
 
-	if (filename.empty()) {
-		std::cerr << "Usage: " << argv[0]
-							<< " [-v|--verbose] [-c|--color] [-i|--interactive] [-rx <deg>] [-ry "
-								 "<deg>] [-rz <deg>] [-o <output_file>] [-w <width>] [-h <height>] "
-								 "<path_to_stl_file>"
-							<< std::endl;
-		return 1;
-	}
+  if (filename.empty()) {
+    std::cerr
+        << "Usage: " << argv[0]
+        << " [-v|--verbose] [-c|--color] [-i|--interactive] [-rx <deg>] [-ry "
+           "<deg>] [-rz <deg>] [-o <output_file>] [-w <width>] [-h <height>] "
+           "<path_to_stl_file>"
+        << std::endl;
+    return 1;
+  }
 
-	STLMesh mesh;
+  STLMesh mesh;
 
-	if (g_verbose)
-		std::cout << "Attempting to load STL file: " << filename << std::endl;
-	if (loadStlFile(filename, mesh)) {
-		if (g_verbose) {
-			std::cout << "Successfully loaded STL file." << std::endl;
-			std::cout << "Mesh name: " << (mesh.name.empty() ? "N/A" : mesh.name)
-								<< std::endl;
-			std::cout << "Number of triangles: " << mesh.triangles.size() << std::endl;
+  if (g_verbose)
+    std::cout << "Attempting to load STL file: " << filename << std::endl;
+  if (loadStlFile(filename, mesh)) {
+    if (g_verbose) {
+      std::cout << "Successfully loaded STL file." << std::endl;
+      std::cout << "Mesh name: " << (mesh.name.empty() ? "N/A" : mesh.name)
+                << std::endl;
+      std::cout << "Number of triangles: " << mesh.triangles.size()
+                << std::endl;
 
-			BoundingBox bbox = calculateBoundingBox(mesh);
-			std::cout << "Bounding Box Min: (" << bbox.min.x << ", " << bbox.min.y << ", "
-								<< bbox.min.z << ")" << std::endl;
-			std::cout << "Bounding Box Max: (" << bbox.max.x << ", " << bbox.max.y << ", "
-								<< bbox.max.z << ")" << std::endl;
-			std::cout << "Bounding Box Size: (" << (bbox.max.x - bbox.min.x) << ", "
-								<< (bbox.max.y - bbox.min.y) << ", " << (bbox.max.z - bbox.min.z) << ")"
-								<< std::endl;
+      BoundingBox bbox = calculateBoundingBox(mesh);
+      std::cout << "Bounding Box Min: (" << bbox.min.x << ", " << bbox.min.y
+                << ", " << bbox.min.z << ")" << std::endl;
+      std::cout << "Bounding Box Max: (" << bbox.max.x << ", " << bbox.max.y
+                << ", " << bbox.max.z << ")" << std::endl;
+      std::cout << "Bounding Box Size: (" << (bbox.max.x - bbox.min.x) << ", "
+                << (bbox.max.y - bbox.min.y) << ", "
+                << (bbox.max.z - bbox.min.z) << ")" << std::endl;
 
-			normalizeMesh(mesh, bbox);
+      normalizeMesh(mesh, bbox);
 
-			std::cout << "\nMesh normalized to origin and scaled." << std::endl;
-			BoundingBox normalized_bbox = calculateBoundingBox(mesh);
-			std::cout << "Normalized Bounding Box Min: (" << normalized_bbox.min.x << ", "
-								<< normalized_bbox.min.y << ", " << normalized_bbox.min.z << ")"
-								<< std::endl;
-			std::cout << "Normalized Bounding Box Max: (" << normalized_bbox.max.x << ", "
-								<< normalized_bbox.max.y << ", " << normalized_bbox.max.z << ")"
-								<< std::endl;
-			std::cout << "Normalized Bounding Box Size: ("
-								<< (normalized_bbox.max.x - normalized_bbox.min.x) << ", "
-								<< (normalized_bbox.max.y - normalized_bbox.min.y) << ", "
-								<< (normalized_bbox.max.z - normalized_bbox.min.z) << ")" << std::endl;
-		} else {
-			BoundingBox bbox = calculateBoundingBox(mesh);
-			normalizeMesh(mesh, bbox);
-		}
+      std::cout << "\nMesh normalized to origin and scaled." << std::endl;
+      BoundingBox normalized_bbox = calculateBoundingBox(mesh);
+      std::cout << "Normalized Bounding Box Min: (" << normalized_bbox.min.x
+                << ", " << normalized_bbox.min.y << ", "
+                << normalized_bbox.min.z << ")" << std::endl;
+      std::cout << "Normalized Bounding Box Max: (" << normalized_bbox.max.x
+                << ", " << normalized_bbox.max.y << ", "
+                << normalized_bbox.max.z << ")" << std::endl;
+      std::cout << "Normalized Bounding Box Size: ("
+                << (normalized_bbox.max.x - normalized_bbox.min.x) << ", "
+                << (normalized_bbox.max.y - normalized_bbox.min.y) << ", "
+                << (normalized_bbox.max.z - normalized_bbox.min.z) << ")"
+                << std::endl;
+    } else {
+      BoundingBox bbox = calculateBoundingBox(mesh);
+      normalizeMesh(mesh, bbox);
+    }
 
-		if (g_interactive_mode) {
-			runInteractiveMode(mesh);
-		} else {
-			if (!g_output_filename.empty()) {
-				std::ofstream output_file(g_output_filename);
-				if (!output_file.is_open()) {
-					std::cerr << "Error: Could not open output file " << g_output_filename
-										<< std::endl;
-					return 1;
-				}
-				renderMeshToTerminal(mesh, output_file, g_output_width, g_output_height);
-				output_file.close();
-				if (g_verbose) {
-					std::cout << "Output saved to " << g_output_filename << std::endl;
-				}
-			} else {
-				renderMeshToTerminal(mesh, std::cout, g_output_width, g_output_height);
-			}
-		}
-	} else {
-		if (g_verbose)
-			std::cerr << "Error: Failed to load STL file." << std::endl;
-		return 1;
-	}
-	return 0;
+    if (g_interactive_mode) {
+      runInteractiveMode(mesh);
+    } else {
+      if (!g_output_filename.empty()) {
+        std::ofstream output_file(g_output_filename);
+        if (!output_file.is_open()) {
+          std::cerr << "Error: Could not open output file " << g_output_filename
+                    << std::endl;
+          return 1;
+        }
+        renderMeshToTerminal(mesh, output_file, g_output_width,
+                             g_output_height);
+        output_file.close();
+        if (g_verbose) {
+          std::cout << "Output saved to " << g_output_filename << std::endl;
+        }
+      } else {
+        renderMeshToTerminal(mesh, std::cout, g_output_width, g_output_height);
+      }
+    }
+  } else {
+    if (g_verbose)
+      std::cerr << "Error: Failed to load STL file." << std::endl;
+    return 1;
+  }
+  return 0;
 }

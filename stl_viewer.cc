@@ -476,29 +476,76 @@ bool readBinary(std::ifstream &file, STLMesh &mesh,
 bool readAscii(std::ifstream &file, STLMesh &mesh) {
   std::string line, keyword;
 
-  std::getline(file, line);
+  if (!std::getline(file, line)) {
+    std::cerr << "Error: Empty ASCII STL file." << std::endl;
+    return false;
+  }
   std::stringstream ss(line);
   ss >> keyword >> mesh.name;
+
+  // Reads the next line and confirms it starts with expected_keyword (e.g.
+  // "outer loop", "endloop", "endfacet"). Fails loudly instead of silently
+  // parsing garbage on truncated/malformed input.
+  auto expectLine = [&](const char *expected_keyword) -> bool {
+    if (!std::getline(file, line)) {
+      std::cerr << "Error: Unexpected end of ASCII STL file (expected '"
+                << expected_keyword << "')." << std::endl;
+      return false;
+    }
+    std::stringstream line_ss(line);
+    std::string kw;
+    line_ss >> kw;
+    if (kw != expected_keyword) {
+      std::cerr << "Error: Expected '" << expected_keyword << "' but found '"
+                << line << "' in ASCII STL." << std::endl;
+      return false;
+    }
+    return true;
+  };
+
+  auto readVertex = [&](Vec3f &out) -> bool {
+    if (!std::getline(file, line)) {
+      std::cerr << "Error: Unexpected end of ASCII STL file (expected "
+                   "'vertex')."
+                << std::endl;
+      return false;
+    }
+    std::stringstream line_ss(line);
+    std::string kw;
+    line_ss >> kw;
+    if (kw != "vertex" || !(line_ss >> out.x >> out.y >> out.z)) {
+      std::cerr << "Error: Malformed 'vertex' line in ASCII STL: '" << line
+                << "'" << std::endl;
+      return false;
+    }
+    return true;
+  };
 
   while (std::getline(file, line)) {
     std::stringstream line_ss(line);
     line_ss >> keyword;
     if (keyword == "endsolid")
       break;
-    if (keyword == "facet") {
-      Triangle tri;
-      line_ss >> keyword >> tri.normal.x >> tri.normal.y >> tri.normal.z;
-      std::getline(file, line); // outer loop
-      std::getline(file, line); // vertex 1
-      std::stringstream(line) >> keyword >> tri.v1.x >> tri.v1.y >> tri.v1.z;
-      std::getline(file, line); // vertex 2
-      std::stringstream(line) >> keyword >> tri.v2.x >> tri.v2.y >> tri.v2.z;
-      std::getline(file, line); // vertex 3
-      std::stringstream(line) >> keyword >> tri.v3.x >> tri.v3.y >> tri.v3.z;
-      std::getline(file, line); // endloop
-      std::getline(file, line); // endfacet
-      mesh.triangles.push_back(tri);
+    if (keyword != "facet")
+      continue;
+
+    Triangle tri;
+    std::string normal_kw;
+    line_ss >> normal_kw;
+    if (normal_kw != "normal" ||
+        !(line_ss >> tri.normal.x >> tri.normal.y >> tri.normal.z)) {
+      std::cerr << "Error: Malformed 'facet normal' line in ASCII STL: '"
+                << line << "'" << std::endl;
+      return false;
     }
+
+    if (!expectLine("outer") || !readVertex(tri.v1) || !readVertex(tri.v2) ||
+        !readVertex(tri.v3) || !expectLine("endloop") ||
+        !expectLine("endfacet")) {
+      return false;
+    }
+
+    mesh.triangles.push_back(tri);
   }
   return true;
 }

@@ -25,6 +25,11 @@ const float DEFAULT_X = -120.0;
 const float DEFAULT_Y = 0.0;
 const float DEFAULT_Z = 30.0;
 
+// Sanity cap on triangle count read from an untrusted binary STL header, to
+// avoid a crafted/sparse file driving a multi-gigabyte allocation. Far above
+// any real-world print file (e.g. 3DBenchy.stl is ~225k triangles).
+const uint32_t MAX_TRIANGLES = 20'000'000;
+
 // Global camera rotation angles in degrees
 float g_cam_rot_x_deg = DEFAULT_X;
 float g_cam_rot_y_deg = DEFAULT_Y;
@@ -540,6 +545,12 @@ bool loadStlFile(const std::string &filename, STLMesh &mesh) {
       80ULL + 4ULL + (uint64_t)num_triangles_binary * 50ULL;
 
   if (static_cast<uint64_t>(file_size_pos) == expected_binary_size) {
+    if (num_triangles_binary > MAX_TRIANGLES) {
+      std::cerr << "Error: Binary STL claims " << num_triangles_binary
+                << " triangles, which exceeds the supported limit of "
+                << MAX_TRIANGLES << "." << std::endl;
+      return false;
+    }
     if (g_verbose)
       std::cout << "Detected Binary STL file by size match." << std::endl;
     file.seekg(84, std::ios::beg); // Position after header and triangle count

@@ -674,6 +674,37 @@ void runInteractiveMode(STLMesh &mesh) {
 
 int main(int argc, char *argv[]) {
   std::string filename;
+
+  auto requireNextArg = [&](int &i, const char *flag) -> std::string {
+    if (i + 1 >= argc) {
+      std::cerr << "Error: " << flag << " requires an argument" << std::endl;
+      std::exit(1);
+    }
+    return argv[++i];
+  };
+
+  auto parseFloatArg = [&](int &i, const char *flag) -> float {
+    std::string value = requireNextArg(i, flag);
+    try {
+      return std::stof(value);
+    } catch (const std::exception &) {
+      std::cerr << "Error: " << flag << " expects a numeric value, got '"
+                << value << "'" << std::endl;
+      std::exit(1);
+    }
+  };
+
+  auto parseIntArg = [&](int &i, const char *flag) -> int {
+    std::string value = requireNextArg(i, flag);
+    try {
+      return std::stoi(value);
+    } catch (const std::exception &) {
+      std::cerr << "Error: " << flag << " expects an integer value, got '"
+                << value << "'" << std::endl;
+      std::exit(1);
+    }
+  };
+
   for (int i = 1; i < argc; ++i) {
     std::string arg = argv[i];
     if (arg == "-v" || arg == "--verbose") {
@@ -683,29 +714,17 @@ int main(int argc, char *argv[]) {
     } else if (arg == "-i" || arg == "--interactive") {
       g_interactive_mode = true;
     } else if (arg == "-rx") {
-      if (i + 1 < argc) {
-        g_cam_rot_x_deg = std::stof(argv[++i]);
-      }
+      g_cam_rot_x_deg = parseFloatArg(i, "-rx");
     } else if (arg == "-ry") {
-      if (i + 1 < argc) {
-        g_cam_rot_y_deg = std::stof(argv[++i]);
-      }
+      g_cam_rot_y_deg = parseFloatArg(i, "-ry");
     } else if (arg == "-rz") {
-      if (i + 1 < argc) {
-        g_cam_rot_z_deg = std::stof(argv[++i]);
-      }
+      g_cam_rot_z_deg = parseFloatArg(i, "-rz");
     } else if (arg == "-o") {
-      if (i + 1 < argc) {
-        g_output_filename = argv[++i];
-      }
+      g_output_filename = requireNextArg(i, "-o");
     } else if (arg == "-w") {
-      if (i + 1 < argc) {
-        g_output_width = std::stoi(argv[++i]);
-      }
+      g_output_width = parseIntArg(i, "-w");
     } else if (arg == "-h") {
-      if (i + 1 < argc) {
-        g_output_height = std::stoi(argv[++i]);
-      }
+      g_output_height = parseIntArg(i, "-h");
     } else {
       filename = arg;
     }
